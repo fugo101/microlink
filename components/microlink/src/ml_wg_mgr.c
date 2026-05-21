@@ -345,8 +345,15 @@ static void wg_netif_bring_up_in_tcpip(void *arg) {
     wg_netif_up_ctx_t *ctx = (wg_netif_up_ctx_t *)arg;
     ctx->netif->next = netif_list;
     netif_list = ctx->netif;
+    /* Bring the interface up with netif->state temporarily NULL: on
+     * ESP-IDF 6.x the global netif ext callback (esp_netif_lwip.c) takes
+     * netif->state for an esp_netif_t* on link changes (and writes to it),
+     * which on this netif is the wireguard_device. */
+    void *wg_state = ctx->netif->state;
+    ctx->netif->state = NULL;
     netif_set_up(ctx->netif);
     netif_set_link_up(ctx->netif);
+    ctx->netif->state = wg_state;
 #if IP_NAPT
     /* lwIP translates forwarded packets whose *input* netif has NAPT on:
      * tailnet traffic for an advertised route leaves the LAN interface
@@ -421,9 +428,15 @@ static void wg_netif_remove_in_tcpip(void *arg) {
     /* Frees the NAPT table if no other netif uses it; needs the netif up */
     if (netif->napt) ip_napt_enable_netif(netif, 0);
 #endif
+    /* Same as at bring-up: hide netif->state (the wireguard_device) from
+     * ESP-IDF 6.x's netif ext callback, which would read it as an
+     * esp_netif_t* and write into it on the link and admin changes. */
+    void *wg_state = netif->state;
+    netif->state = NULL;
     netif_set_link_down(netif);
     netif_set_down(netif);
     netif_remove(netif);
+    netif->state = wg_state;
 #if LWIP_NETIF_LOOPBACK
     /* netif_remove leaves looped-back packets queued on the netif. */
     struct pbuf *loop = netif->loop_first;
@@ -443,7 +456,14 @@ static void wg_netif_remove_in_tcpip(void *arg) {
  * so output fails instead of calling back into ml, and try (without
  * blocking) to take the netif down so lwIP stops routing to it. */
 static void netif_set_down_in_tcpip(void *arg) {
-    netif_set_down((struct netif *)arg);
+    struct netif *netif = (struct netif *)arg;
+    /* netif->state is the wireguard_device: hide it from ESP-IDF 6.x's
+     * netif ext callback (see wg_netif_bring_up_in_tcpip). Output on this
+     * netif also runs on tcpip_thread, so nothing sees the NULL. */
+    void *wg_state = netif->state;
+    netif->state = NULL;
+    netif_set_down(netif);
+    netif->state = wg_state;
 }
 
 static void wg_abandon_netif(struct netif *netif) {

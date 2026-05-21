@@ -540,6 +540,14 @@ espkvm (ESP-IDF 6), MedAouadhi and TimelyToga.
 
 **Testing:** Ivo (cellular testing, and the logs that found the reconnect-after-reboot bug).
 
+## This fork
+
+[fugo101/microlink](https://github.com/fugo101/microlink) is a fork of
+[CamM2325/microlink](https://github.com/CamM2325/microlink). It tracks
+upstream and carries a small set of fork-only fixes and APIs on top.
+[ESP_IDF_6X_COMPAT.md](ESP_IDF_6X_COMPAT.md) is the historical record of the
+fork's original ESP-IDF 6.x patches.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). Bundled third-party code keeps its own license:
