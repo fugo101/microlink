@@ -1,32 +1,41 @@
-## IDF Component Manager manifest for microlink (ESP Component Registry package)
-version: "2.3.0"
+version: "3.0.0"  # x-release-please-version
 description: >-
-  Tailscale-compatible WireGuard VPN client for ESP32: Noise control protocol,
-  DISCO/STUN NAT traversal, DERP relay, ACL enforcement, subnet routes, over
-  WiFi, Ethernet or 4G (SIMCom PPP / AT socket bridge).
-url: https://github.com/CamM2325/microlink
-repository: https://github.com/CamM2325/microlink.git
+  Tailscale-compatible WireGuard VPN client for ESP32 (FuGo fork of
+  CamM2325/microlink, ESP-IDF 5.3 to 6.x): Noise control protocol, DISCO/STUN
+  NAT traversal, DERP relay, ACL enforcement, subnet routes, over WiFi,
+  Ethernet or 4G (SIMCom PPP / AT socket bridge) with WiFi failover.
+url: https://github.com/fugo101/microlink
+repository: https://github.com/fugo101/microlink.git
 repository_info:
   path: components/microlink
-issues: https://github.com/CamM2325/microlink/issues
-documentation: https://github.com/CamM2325/microlink#readme
-# MicroLink is MIT; the bundled wireguard-lwip (components/wireguard_lwip) is
-# BSD-3-Clause, with its own LICENSE file.
-license: MIT AND BSD-3-Clause
+issues: https://github.com/fugo101/microlink/issues
+documentation: https://github.com/fugo101/microlink#readme
+license: MIT
 tags:
   - tailscale
   - wireguard
   - vpn
   - headscale
   - networking
+  - cellular
 files:
   exclude:
     - "**/build/**"
     - "**/.*"
 dependencies:
-  idf: ">=5.3"
+  idf:
+    # Floor 5.3: upstream supports both mbedTLS 3 (ESP-IDF 5.x) and mbedTLS 4
+    # (ESP-IDF 6.x), so the fork's former 6.0 floor is gone.
+    # Ceiling <7.0: 7.x has not been tested.
+    version: ">=5.3,<7.0"
   # ESP-IDF 6 dropped its built-in `json` component; ESP-IDF 5 keeps it.
   espressif/cjson:
     version: "^1.7.19"
     rules:
       - if: "idf_version >=6.0"
+  fugo101/wireguard_lwip:
+    # Separate repo (fugo101/wireguard-lwip, a real fork of
+    # smartalock/wireguard-lwip), its own independent release-please --
+    # this version number has nothing to do with microlink's own version.
+    # Bump by hand when needed; there is no auto-sync between the two repos.
+    version: "^1.0.0"
