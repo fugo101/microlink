@@ -24,26 +24,11 @@ set(SRCS
     "src/ml_config_httpd.c"
 )
 
-# WireGuard (wireguard-lwip, BSD-3-Clause) is compiled as part of this
-# component, so MicroLink is one self-contained component (and one ESP
-# Component Registry package). components/wireguard_lwip/CMakeLists.txt is
-# only a stub for projects that still list components/microlink/components.
-set(WG_DIR "components/wireguard_lwip/src")
-set(WG_CRYPTO
-    "${WG_DIR}/crypto/refc/blake2s.c"
-    "${WG_DIR}/crypto/refc/chacha20.c"
-    "${WG_DIR}/crypto/refc/chacha20poly1305.c"
-    "${WG_DIR}/crypto/refc/poly1305-donna.c"
-    "${WG_DIR}/crypto/refc/x25519.c"
-)
-list(APPEND SRCS
-    "${WG_DIR}/wireguard.c"
-    "${WG_DIR}/wireguardif.c"
-    "${WG_DIR}/wireguard-filter.c"
-    "${WG_DIR}/crypto.c"
-    "${WG_DIR}/wireguard-platform-esp32.c"
-    ${WG_CRYPTO}
-)
+# WireGuard (wireguard-lwip, BSD-3-Clause) is a separate component,
+# wireguard_lwip: the components/wireguard_lwip submodule in a clone of this
+# repository (fugo101/wireguard-lwip), or the fugo101/wireguard_lwip registry
+# dependency (see idf_component.yml). It also provides the X25519, BLAKE2s and
+# ChaCha20-Poly1305 headers used by microlink.c, ml_noise.c and nacl_box.c.
 
 set(REQUIRES
     nvs_flash
@@ -76,19 +61,10 @@ idf_component_register(
     INCLUDE_DIRS
         "include"
         "src"
-    # The WireGuard headers, including the X25519 (crypto/refc/x25519.h) used
-    # by microlink.c, ml_noise.c and nacl_box.c
-    PRIV_INCLUDE_DIRS
-        "${WG_DIR}"
-        "${WG_DIR}/crypto/refc"
     REQUIRES ${REQUIRES}
+    PRIV_REQUIRES
+        wireguard_lwip
 )
-
-target_compile_definitions(${COMPONENT_LIB} PRIVATE WIREGUARD_CRYPTO_REFC=1)
-
-# False positive of GCC's array-bounds check in x25519.c
-set_source_files_properties("${WG_DIR}/crypto/refc/x25519.c"
-    PROPERTIES COMPILE_FLAGS "-Wno-stringop-overread")
 
 # CONFIG_ML_LOG_LEVEL_*: compile MicroLink's logs at their own level. A -D is
 # seen before any esp_log.h include, unlike a #define in the sources.
@@ -96,11 +72,34 @@ if(CONFIG_ML_LOG_LEVEL AND NOT CONFIG_ML_LOG_LEVEL_DEFAULT)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE LOG_LOCAL_LEVEL=${CONFIG_ML_LOG_LEVEL})
 endif()
 
-# The data path (ChaCha20-Poly1305, BLAKE2s), the handshakes (X25519) and
-# the DISCO crypto_box (XSalsa20-Poly1305, every DISCO packet) are the hot
-# code: build them with -O2 whatever the project-wide level is (-Os in the
-# examples, -Og by default). Only a -O0 debugging build is left alone.
-# test/host/test_crypto_kat.c checks the WireGuard crypto at -O2 and -Os.
+# Drive wireguard_lwip's log level from the same option, unless its own
+# CONFIG_WIREGUARD_LOG_LEVEL is set (anything but Default wins there, and
+# setting LOG_LOCAL_LEVEL here too would define it twice). The symbol only
+# exists from wireguard_lwip 2.0, so with older versions this is a no-op.
+#
+# The component is named wireguard_lwip in a clone (the submodule) but
+# fugo101__wireguard_lwip when it comes from the component registry. The
+# component manager rewrites the short name in PRIV_REQUIRES, not in
+# idf_component_get_property(), so look the real name up in BUILD_COMPONENTS.
+if(CONFIG_WIREGUARD_LOG_LEVEL_DEFAULT AND CONFIG_ML_LOG_LEVEL AND NOT CONFIG_ML_LOG_LEVEL_DEFAULT)
+    idf_build_get_property(ml_build_components BUILD_COMPONENTS)
+    set(ml_wg_component "")
+    foreach(ml_c ${ml_build_components})
+        if(ml_c STREQUAL "wireguard_lwip" OR ml_c MATCHES "__wireguard_lwip$")
+            set(ml_wg_component ${ml_c})
+            break()
+        endif()
+    endforeach()
+    if(ml_wg_component)
+        idf_component_get_property(wg_lib ${ml_wg_component} COMPONENT_LIB)
+        target_compile_definitions(${wg_lib} PRIVATE LOG_LOCAL_LEVEL=${CONFIG_ML_LOG_LEVEL})
+    endif()
+endif()
+
+# The DISCO crypto_box (XSalsa20-Poly1305, every DISCO packet) is hot code:
+# build it with -O2 whatever the project-wide level is (-Os in the examples,
+# -Og by default). Only a -O0 debugging build is left alone. The WireGuard
+# crypto gets the same treatment in wireguard_lwip's own CMakeLists.txt.
 if(NOT CONFIG_COMPILER_OPTIMIZATION_NONE)
-    set_source_files_properties(src/nacl_box.c ${WG_CRYPTO} PROPERTIES COMPILE_OPTIONS "-O2")
+    set_source_files_properties(src/nacl_box.c PROPERTIES COMPILE_OPTIONS "-O2")
 endif()

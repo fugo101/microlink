@@ -15,7 +15,7 @@ if(NOT LWIP_INCLUDE_DIR)
   endif()
 endif()
 
-set(WG_SRC ${CMAKE_CURRENT_LIST_DIR}/../../components/microlink/components/wireguard_lwip/src)
+set(WG_SRC ${CMAKE_CURRENT_LIST_DIR}/../../components/wireguard_lwip/src)
 
 add_compile_options(-Wall -Wextra -Werror -Wno-unused-parameter -g
                     -fsanitize=address,undefined -fno-omit-frame-pointer)

@@ -35,6 +35,13 @@
 #include "wireguardif.h"
 #include "wireguard.h"
 #include "wireguard-filter.h"
+
+/* wireguard_lwip sizes its peer table from its own Kconfig option
+ * (CONFIG_WIREGUARD_MAX_PEERS), which this component cannot default from
+ * CONFIG_ML_MAX_PEERS: every tracked peer needs a WireGuard slot. */
+#if CONFIG_ML_MAX_PEERS > WIREGUARD_MAX_PEERS
+#error "CONFIG_ML_MAX_PEERS exceeds the wireguard_lwip peer slots: set CONFIG_WIREGUARD_MAX_PEERS >= CONFIG_ML_MAX_PEERS"
+#endif
 #include "mbedtls/base64.h"
 #include "mbedtls/platform_util.h"
 #include <string.h>

@@ -130,7 +130,8 @@ echo "hi" | nc -u -w1 <device-vpn-ip> 9000     # basic_connect replies "ECHO: hi
 
 ## Using MicroLink in your project
 
-`components/microlink` is one self-contained ESP-IDF component, WireGuard included. It is
+`components/microlink` is an ESP-IDF component; WireGuard is the separate `wireguard_lwip`
+component (the `components/wireguard_lwip` submodule, or a registry dependency). It is
 published on the [ESP Component Registry](https://components.espressif.com/components/camm2325/microlink)
 as `camm2325/microlink`; from your project directory run:
 
@@ -138,9 +139,9 @@ as `camm2325/microlink`; from your project directory run:
 idf.py add-dependency "camm2325/microlink^2.3.0"
 ```
 
-Or use it from a clone: add this repository's `components` directory to your project's
-`EXTRA_COMPONENT_DIRS`, as the examples do (older setups that also list
-`components/microlink/components` keep working). Then:
+Or use it from a clone (with `--recurse-submodules`): add this repository's `components`
+directory to your project's `EXTRA_COMPONENT_DIRS`, as the examples do; it holds both
+`microlink` and `wireguard_lwip`. Then:
 
 ```c
 #include "microlink.h"
@@ -226,7 +227,7 @@ override the Kconfig defaults at runtime.
 
 | Option | Default | Notes |
 |---|---|---|
-| `ML_MAX_PEERS` | 16 | Peers tracked (and WireGuard tunnels), 1–64. |
+| `ML_MAX_PEERS` | 16 | Peers tracked (and WireGuard tunnels), 1–64. Above 16, also raise `CONFIG_WIREGUARD_MAX_PEERS` (wireguard_lwip) to at least this value. |
 | `ML_DERP_REGION` | 9 | Home DERP region advertised to the control plane. |
 | `ML_DERP_VERIFY_CERT` | y | Verify DERP TLS certificates against the ESP-IDF CA bundle. |
 | `ML_PRIORITY_PEER_IP` | "" | Same as `priority_peer_ip`. |
@@ -550,5 +551,6 @@ fork's original ESP-IDF 6.x patches.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Bundled third-party code keeps its own license:
-`wireguard_lwip` (BSD-3-Clause, Daniel Hope / Smartalock) and X25519 (see `x25519-license.txt`).
+MIT, see [LICENSE](LICENSE). The `wireguard_lwip` component (the `components/wireguard_lwip`
+submodule) keeps its own license: BSD-3-Clause, Daniel Hope / Smartalock, and X25519 (see
+`x25519-license.txt` there).

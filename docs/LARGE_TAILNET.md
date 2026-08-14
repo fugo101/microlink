@@ -18,6 +18,8 @@ idf.py menuconfig → MicroLink V2 → Maximum simultaneous WireGuard peers
 | 16 | ~3.2KB | Default, small-medium tailnets |
 | 64 | ~12.8KB | Large tailnets with many active peers |
 
+Above 16, also raise `CONFIG_WIREGUARD_MAX_PEERS` (menuconfig → WireGuard (wireguard_lwip)) to at least the same value: every tracked peer needs a WireGuard slot, and the build stops with an `#error` when it is lower.
+
 **Important**: This is NOT the total tailnet size — it's how many peers have active WG tunnels simultaneously. A 1000-peer tailnet typically only needs `max_peers=4` if only communicating with a few peers.
 
 ### ML_NVS_MAX_PEERS (Kconfig)

@@ -21,6 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: recursive
       - name: Fetch lwIP headers and cJSON
         run: |
           git clone --depth 1 --branch STABLE-2_2_0_RELEASE https://github.com/lwip-tcpip/lwip.git "$RUNNER_TEMP/lwip"
@@ -59,6 +60,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: recursive
       - name: Build
         shell: bash
         working-directory: examples/${{ matrix.example }}
@@ -116,6 +118,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: recursive
       - name: Build
         shell: bash
         working-directory: examples/${{ matrix.example }}
@@ -155,14 +158,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          submodules: recursive
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq cppcheck
       - name: cppcheck (report only for now)
         run: |
           cppcheck --enable=warning,portability --inline-suppr --std=c11 \
             --suppress=missingIncludeSystem --error-exitcode=0 \
             -I components/microlink/include -I components/microlink/src \
-            -I components/microlink/components/wireguard_lwip/src \
-            components/microlink/src components/microlink/components/wireguard_lwip/src \
+            -I components/wireguard_lwip/src \
+            components/microlink/src components/wireguard_lwip/src \
             2> cppcheck.txt || true
           echo "### cppcheck findings: $(grep -c ': \(error\|warning\)' cppcheck.txt || true)" >> "$GITHUB_STEP_SUMMARY"
           head -n 200 cppcheck.txt

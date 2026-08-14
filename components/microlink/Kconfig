@@ -32,6 +32,10 @@ menu "MicroLink V2 Configuration"
             communicate with). For large tailnets, set this to the actual
             peer count needed, not the total tailnet size.
 
+            Above 16, also raise CONFIG_WIREGUARD_MAX_PEERS (WireGuard
+            (wireguard_lwip) menu) to at least this value: the build stops
+            with an #error when it is lower.
+
     config ML_DERP_VERIFY_CERT
         bool "Verify DERP relay TLS certificates"
         depends on MBEDTLS_CERTIFICATE_BUNDLE
@@ -274,6 +278,9 @@ menu "MicroLink V2 Configuration"
               still filtered at run time by each tag's level, which starts at
               CONFIG_LOG_DEFAULT_LEVEL, so also call for example
               esp_log_level_set("ml_wg_mgr", ESP_LOG_DEBUG).
+
+            wireguard_lwip follows this level while its own
+            CONFIG_WIREGUARD_LOG_LEVEL is left at Default.
 
         config ML_LOG_LEVEL_DEFAULT
             bool "Same as ESP-IDF"
