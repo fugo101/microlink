@@ -140,6 +140,11 @@ jobs:
           # firmware upload over the tailnet + rollback (two OTA slots)
           - { idf: v5.3.6, example: basic_connect, overlay: sdkconfig.ota.defaults }
           - { idf: v6.1.1, example: basic_connect, overlay: sdkconfig.ota.defaults }
+          # fork-only overlays in ci/ (paths relative to examples/): zero-copy
+          # receive, everything optional off, zero-copy + cellular
+          - { idf: v6.1.1, example: basic_connect,    overlay: ../ci/sdkconfig.ci.zerocopy }
+          - { idf: v6.1.1, example: basic_connect,    overlay: ../ci/sdkconfig.ci.minimal }
+          - { idf: v6.1.1, example: cellular_connect, overlay: ../ci/sdkconfig.ci.cellular-zerocopy }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
