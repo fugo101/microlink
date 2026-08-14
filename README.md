@@ -546,8 +546,47 @@ espkvm (ESP-IDF 6), MedAouadhi and TimelyToga.
 [fugo101/microlink](https://github.com/fugo101/microlink) is a fork of
 [CamM2325/microlink](https://github.com/CamM2325/microlink). It tracks
 upstream and carries a small set of fork-only fixes and APIs on top.
-[ESP_IDF_6X_COMPAT.md](ESP_IDF_6X_COMPAT.md) is the historical record of the
-fork's original ESP-IDF 6.x patches.
+
+### Installation
+
+As a component in your own project, via the ESP Component Registry:
+
+```yaml
+# your_project/main/idf_component.yml
+dependencies:
+  fugo101/microlink:
+    version: "^3.0.0"
+```
+
+`fugo101/wireguard_lwip` (the WireGuard/lwIP integration this depends on) comes along
+transitively — you never declare it yourself. See `components/microlink/idf_component.yml` in
+this repo for the exact pin.
+
+To hack on microlink itself alongside a consuming project, use `override_path` in that project's
+manifest instead of the registry version — locally, never committed. Path resolution is relative
+to the directory containing the manifest file, and must point at the component directory (the one
+with `CMakeLists.txt`), not the repo root:
+
+```yaml
+  fugo101/microlink:
+    # override_path: "../../microlink/components/microlink"
+```
+
+### Building from a clone
+
+```bash
+git clone --recurse-submodules https://github.com/fugo101/microlink.git
+```
+
+`--recurse-submodules` is needed because `components/wireguard_lwip` is a git submodule pointing
+at [fugo101/wireguard-lwip](https://github.com/fugo101/wireguard-lwip) -- a real fork of
+[smartalock/wireguard-lwip](https://github.com/smartalock/wireguard-lwip) (Daniel Hope, BSD-3-Clause),
+not a vendored copy. It's only needed to build the examples in *this* repo; consumers pulling
+`fugo101/microlink` from the registry get it transitively and never see the submodule.
+
+### ESP-IDF 6.x compatibility
+
+[ESP_IDF_6X_COMPAT.md](ESP_IDF_6X_COMPAT.md) is the historical record of the fork's original ESP-IDF 6.x patches.
 
 ## License
 
