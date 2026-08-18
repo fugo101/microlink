@@ -70,7 +70,8 @@ control plane over TLS (PR #22).
 - Peer table size is `CONFIG_ML_MAX_PEERS` (default 16, max 64). On a larger tailnet, extra peers
   are not tracked; use the priority peer or the allowlist to make sure the ones you need are.
 
-The device shows up as **Linux** in the admin console (`Hostinfo.OS`).
+The device shows up as **esp32** in the admin console (`Hostinfo.OS`, set by
+`CONFIG_ML_HOSTINFO_OS`; upstream reports **Linux**).
 
 ## Requirements
 

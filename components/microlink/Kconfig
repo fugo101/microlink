@@ -36,6 +36,20 @@ menu "MicroLink V2 Configuration"
             (wireguard_lwip) menu) to at least this value: the build stops
             with an #error when it is lower.
 
+    config ML_HOSTINFO_OS
+        string "Hostinfo.OS reported to the control plane"
+        default "esp32"
+        help
+            Value of the Hostinfo "OS" field sent at registration and in map
+            requests; it is what the admin console shows as the device's OS.
+            This fork defaults to "esp32". Upstream CamM2325/microlink
+            hard-codes "linux", in case unknown OS values are treated
+            differently by the control plane; set "linux" to match it.
+
+            Changing the value on a node that is already registered makes
+            Tailscale warn "node OS changed since last connection, was node
+            state copied between devices?" once.
+
     config ML_DERP_VERIFY_CERT
         bool "Verify DERP relay TLS certificates"
         depends on MBEDTLS_CERTIFICATE_BUNDLE
