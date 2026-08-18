@@ -985,6 +985,10 @@ void microlink_destroy(microlink_t *ml) {
     ml_release(ml);
 }
 
+void microlink_reap_orphans(void) {
+    ml_reap_orphans();
+}
+
 /* ============================================================================
  * State Queries
  * ========================================================================== */

@@ -205,10 +205,21 @@ esp_err_t microlink_stop(microlink_t *ml);
  *
  * Calls microlink_stop(). If a task is still running after that, the instance
  * is not freed (that would be a use-after-free once the task wakes up): it is
- * parked and freed by a later microlink_init() or microlink_destroy() once the
- * task has exited. Either way the caller must not use the handle again.
+ * parked and freed by a later microlink_reap_orphans(), microlink_init() or
+ * microlink_destroy() once the task has exited. Either way the caller must not
+ * use the handle again.
  */
 void microlink_destroy(microlink_t *ml);
+
+/**
+ * @brief Release any instance whose free microlink_destroy() had to defer
+ *
+ * Called automatically by microlink_init() and microlink_destroy(). Exposed
+ * for applications that tear MicroLink down and then stay idle for a while
+ * and want the memory back sooner. Safe to call from any task at any time;
+ * it frees nothing that is still in use.
+ */
+void microlink_reap_orphans(void);
 
 /**
  * @brief Get current connection state
