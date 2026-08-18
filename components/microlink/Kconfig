@@ -123,6 +123,33 @@ menu "MicroLink V2 Configuration"
             The blob is PSRAM-backed in memory. Ensure your NVS partition is
             large enough for the configured value.
 
+    config ML_CONFIG_HTTPD
+        bool "Start the port-80 config web server"
+        default y
+        help
+            The config module always loads its NVS settings at init; this
+            option only controls the embedded HTTP server (web UI + REST).
+            Disabling saves ~7-8 KB of internal RAM (httpd task stack and
+            bookkeeping) on RAM-tight boards. With it off, provisioning a
+            fresh device needs a build with it on, or direct NVS writes.
+
+    config ML_PEER_UPDATE_QUEUE_DEPTH
+        int "Peer-update queue depth"
+        default 400
+        range 8 1024
+        help
+            Depth of the coord -> wg_mgr peer-update queue. Each slot holds a
+            pointer to one heap-allocated update (sizeof(ml_peer_update_t),
+            about 250 B; PSRAM when available, internal RAM otherwise), so
+            the worst-case in-flight burst while wg_mgr catches up on a large
+            MapResponse is about depth x 250 B (~100 KB at the default 400).
+            An update that does not fit is dropped and the next full peer
+            list repairs the table.
+
+            400 matches upstream. The fork's 3.x releases used 32 to cap the
+            burst at a few KB on RAM-tight boards without PSRAM; set 32 to
+            keep that behaviour.
+
     config ML_H2_BUFFER_SIZE_KB
         int "HTTP/2 receive buffer size (KB)"
         default 512

@@ -103,7 +103,9 @@ extern "C" {
 #define ML_WG_RX_QUEUE_DEPTH    64
 #define ML_STUN_RX_QUEUE_DEPTH  4
 #define ML_COORD_CMD_QUEUE_DEPTH 4
-#define ML_PEER_UPDATE_QUEUE_DEPTH 400
+/* Bounds in-flight peer-update payloads (one heap-allocated ml_peer_update_t
+ * per slot); see the ML_PEER_UPDATE_QUEUE_DEPTH Kconfig help. */
+#define ML_PEER_UPDATE_QUEUE_DEPTH CONFIG_ML_PEER_UPDATE_QUEUE_DEPTH
 
 /* Protocol limits */
 #define ML_MAX_PEERS            CONFIG_ML_MAX_PEERS
