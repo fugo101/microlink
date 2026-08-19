@@ -1975,7 +1975,8 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
      * otherwise random sender keys force a full scalar multiplication per
      * packet (unauthenticated CPU DoS, reachable via DERP). Tailscale's
      * magicsock likewise ignores disco messages from unknown keys. */
-    if (find_peer_by_disco_key(ml, sender_disco_key) < 0) {
+    int sender_idx = find_peer_by_disco_key(ml, sender_disco_key);
+    if (sender_idx < 0) {
         ESP_LOGD(TAG, "DISCO from unknown disco key, ignoring");
         return;
     }
@@ -1991,7 +1992,15 @@ static void process_disco_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
 
     if (nacl_box_open_afternm(plaintext, ciphertext, ciphertext_len, nonce,
                               disco_shared) != 0) {
-        ESP_LOGW(TAG, "DISCO decrypt failed");
+        /* Name the claimed sender and the arrival path: the sender's disco
+         * key is a known peer's (checked above), so a failure here is stale
+         * key material on one side, and the key prefix lets it be
+         * correlated with the other node's logs. */
+        ESP_LOGW(TAG, "DISCO decrypt failed (from %s via %s, disco_key=%02x%02x%02x%02x...)",
+                 ml->peers[sender_idx].hostname,
+                 pkt->via_derp ? "DERP" : "direct",
+                 sender_disco_key[0], sender_disco_key[1],
+                 sender_disco_key[2], sender_disco_key[3]);
         free(plaintext);
         return;
     }
