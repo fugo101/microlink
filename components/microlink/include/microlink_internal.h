@@ -314,6 +314,7 @@ typedef struct {
         ML_PEER_SYNC_DONE,      /* end of a full peer list: drop peers not in it */
         ML_PEER_REQ_HANDSHAKE,  /* trigger WG handshake + CallMeMaybe to vpn_ip */
         ML_PEER_REQ_CMM_ALL,    /* paced CallMeMaybe to every active peer */
+        ML_PEER_SET_EXIT_NODE,  /* designate vpn_ip as tailnet-range fallback (0 = clear) */
     } action;
     int64_t node_id;            /* tailcfg NodeID (0 = unknown) */
     uint32_t netmap_gen;        /* full-netmap generation (0 = delta update) */
@@ -584,6 +585,10 @@ struct microlink_s {
 
     /* WireGuard netif (owned exclusively by wg_mgr task) */
     void *wg_netif;
+
+    /* VPN IP of the peer configured as tailnet-range fallback route (0 = none).
+     * Owned exclusively by wg_mgr task; set only via ML_PEER_SET_EXIT_NODE. */
+    volatile uint32_t exit_node_ip;
 
     /* Peers (owned exclusively by wg_mgr task) */
     ml_peer_t peers[ML_MAX_PEERS];

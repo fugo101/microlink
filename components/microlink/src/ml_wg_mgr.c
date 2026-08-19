@@ -869,6 +869,29 @@ static bool merge_endpoints(ml_peer_t *p, const ml_peer_update_t *update) {
 
 static void remove_peer_idx(microlink_t *ml, int idx);
 
+/* Make an installed peer the tailnet-range fallback route: add 0.0.0.0/0 to
+ * its WireGuard peer next to its own /32. wireguard-lwip routes by longest
+ * prefix, so every other peer's /32 still wins, and an allowed IP belongs to
+ * one peer only, so this also takes 0.0.0.0/0 away from a previously
+ * designated peer (which keeps its /32 and its session). Goes through
+ * wireguardif_add_allowed_ip(), which takes the device state lock, instead
+ * of writing allowed_source_ips through netif->state. Fails when the peer has
+ * no free allowed-IP slot (WIREGUARD_MAX_SRC_IPS = 2: its /32 plus, with
+ * CONFIG_ML_ROUTER_IPV6, its IPv6 /128). */
+static bool wg_add_fallback_route(microlink_t *ml, ml_peer_t *p) {
+    if (!ml->wg_netif || p->wg_peer_index < 0) return false;
+    ip_addr_t any = IPADDR4_INIT(0);
+    err_t err = wireguardif_add_allowed_ip((struct netif *)ml->wg_netif,
+                                           (u8_t)p->wg_peer_index, &any, &any);
+    if (err != ERR_OK) {
+        ESP_LOGW(TAG, "Could not make %s the tailnet-range fallback route (%d): "
+                      "no free allowed-IP slot", p->hostname, err);
+        return false;
+    }
+    ESP_LOGI(TAG, "Peer %s set as tailnet-range fallback route", p->hostname);
+    return true;
+}
+
 static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
     /* Peer allowlist filter: don't waste WG slots on non-allowed peers.
      * Still process updates for existing peers (they may become allowed later). */
@@ -1075,7 +1098,8 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
         wg_peer.public_key = peer_b64;
         wg_peer.preshared_key = NULL;
 
-        /* Allowed IP: PEER's VPN IP
+        /* Allowed IP: PEER's VPN IP (the configured tailnet-range fallback
+         * peer also gets 0.0.0.0/0 below, see wg_add_fallback_route()).
          * wireguard-lwip uses allowed_ip for TWO purposes:
          * 1. Outbound routing: peer_lookup_by_allowed_ip() matches DESTINATION
          *    IP to find which peer to route to (wireguardif.c:338)
@@ -1118,6 +1142,9 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
         if (wg_err == ERR_OK && wg_peer_idx != WIREGUARDIF_INVALID_INDEX) {
             p->wg_peer_index = wg_peer_idx;
             wg_peer_sync_ip6(ml, p);
+            if (ml->exit_node_ip != 0 && p->vpn_ip == ml->exit_node_ip) {
+                wg_add_fallback_route(ml, p);
+            }
 
             /* Verify the WG internal peer key matches what we passed */
             struct wireguard_device *dev = (struct wireguard_device *)netif->state;
@@ -1298,6 +1325,94 @@ static void sweep_stale_peers(microlink_t *ml, uint32_t gen) {
     }
 }
 
+/* Re-install a peer's WireGuard slot from scratch with its own allowed IPs
+ * only. wireguard-lwip has no call to remove a single allowed IP, so this is
+ * how a peer loses the 0.0.0.0/0 fallback route. It goes through the same
+ * full add_peer() path as a VPN IP change, so the WireGuard session and the
+ * DISCO state are reset and rebuilt on demand. */
+static void wg_reinstall_peer(microlink_t *ml, int idx) {
+    ml_peer_t *p = &ml->peers[idx];
+    ml_peer_update_t *u = ml_psram_calloc(1, sizeof(ml_peer_update_t));
+    if (!u) return;
+    u->action = ML_PEER_ADD;
+    u->node_id = p->node_id;
+    u->netmap_gen = p->netmap_gen;
+    u->key_valid = true;
+    u->disco_valid = true;
+    u->vpn_ip = p->vpn_ip;
+    u->has_ip6 = p->has_ip6;
+    memcpy(u->vpn_ip6, p->vpn_ip6, sizeof(u->vpn_ip6));
+    memcpy(u->public_key, p->public_key, 32);
+    memcpy(u->disco_key, p->disco_key, 32);
+    strlcpy(u->hostname, p->hostname, sizeof(u->hostname));
+    u->derp_region = p->derp_region;
+    u->endpoint_count = p->endpoint_count;
+    for (int i = 0; i < p->endpoint_count && i < ML_MAX_ENDPOINTS; i++) {
+        u->endpoints[i].ip = p->endpoints[i].ip;
+        u->endpoints[i].port = p->endpoints[i].port;
+        u->endpoints[i].is_ipv6 = p->endpoints[i].is_ipv6;
+    }
+    u->online = p->online;
+    u->online_valid = true;
+
+    if (ml->wg_netif && p->wg_peer_index >= 0) {
+        wireguardif_remove_peer((struct netif *)ml->wg_netif, (u8_t)p->wg_peer_index);
+    }
+    p->wg_peer_index = -1;
+    add_peer(ml, u);
+    free(u);
+}
+
+/* Designate (or clear, if peer_vpn_ip == 0) the tailnet-range fallback peer.
+ * Deliberately does NOT widen the WG netif's own netmask -- it stays at the
+ * tailnet /10 always (set once in wg_init_interface()), so only destinations
+ * actually inside the tailnet CGNAT range ever route through WireGuard at
+ * all. Only the designated peer gains a 0.0.0.0/0 allowed IP, making it a
+ * fallback route within that range for peers not in our own table --
+ * general internet-bound traffic is never affected either way. A peer that
+ * is not in the table yet gets the route when add_peer() installs it. */
+static void wg_apply_exit_node(microlink_t *ml, uint32_t peer_vpn_ip) {
+    uint32_t old_ip = ml->exit_node_ip;
+    ml->exit_node_ip = peer_vpn_ip;
+
+    char ip_str[16];
+    bool moved = false;
+    if (peer_vpn_ip != 0) {
+        microlink_ip_to_str(peer_vpn_ip, ip_str);
+        ESP_LOGI(TAG, "Applying tailnet-range fallback route via %s", ip_str);
+        int idx = find_peer_by_ip(ml, peer_vpn_ip);
+        if (idx >= 0) {
+            moved = wg_add_fallback_route(ml, &ml->peers[idx]);
+        }
+    } else {
+        ESP_LOGI(TAG, "Clearing tailnet-range fallback route");
+    }
+
+    /* Adding 0.0.0.0/0 to the new peer already took it from the old one.
+     * Otherwise (cleared, or the new peer is not installed yet) the old
+     * peer still holds it and must be re-installed without it. */
+    if (old_ip != 0 && old_ip != peer_vpn_ip && !moved) {
+        int old_idx = find_peer_by_ip(ml, old_ip);
+        if (old_idx >= 0 && ml->peers[old_idx].wg_peer_index >= 0) {
+            wg_reinstall_peer(ml, old_idx);
+        }
+    }
+
+    /* The 0.0.0.0/0 allowed IP only makes the peer a fallback route -- it
+     * does NOT by itself establish a WireGuard session with it. Our own
+     * TCP/UDP API paths (ml_tcp.c/ml_udp.c) ask wg_mgr for a handshake
+     * before sending; a fallback-routed packet for some OTHER peer does not
+     * go through that path, so if the fallback peer has never handshaken
+     * with us -- e.g. it's only reachable via DERP, where no direct-pong
+     * handshake kick ever fires -- no session ever forms and any packet
+     * relying on the fallback route silently dies inside wireguard-lwip.
+     * Explicitly kick a handshake (DERP + direct-if-known) so the fallback
+     * peer actually has a live session. */
+    if (peer_vpn_ip != 0) {
+        wg_mgr_trigger_handshake(ml, peer_vpn_ip);
+    }
+}
+
 static void process_peer_updates(microlink_t *ml) {
     ml_peer_update_t *update;
     /* One flash write for everything this drain changes in the peer cache
@@ -1326,6 +1441,9 @@ static void process_peer_updates(microlink_t *ml) {
             /* (Re)start from the first slot; cmm_sweep_step() paces it. */
             ml->cmm_sweep_active = true;
             ml->cmm_sweep_next = 0;
+            break;
+        case ML_PEER_SET_EXIT_NODE:
+            wg_apply_exit_node(ml, update->vpn_ip);
             break;
         }
         free(update);
@@ -2632,6 +2750,7 @@ void ml_wg_mgr_task(void *arg) {
     uint64_t last_disco_probe_ms = 0;
     uint64_t last_wg_periodic_ms = 0;
     uint64_t last_session_publish_ms = 0;
+    uint64_t last_exit_node_check_ms = 0;
     bool derp_was_connected = false;
     bool stun_cmm_sent = false;  /* One-shot: send CMMs after first STUN result */
 
@@ -2753,6 +2872,28 @@ void ml_wg_mgr_task(void *arg) {
             uint64_t dt = ml_get_time_ms() - t0;
             last_disco_probe_ms = now;
             ESP_LOGD(TAG, "disco_periodic_probes: %lu ms", (unsigned long)dt);
+        }
+
+        /* Safety net: make sure the configured tailnet-range fallback peer
+         * actually has a live WG session. Fallback-routed traffic for some
+         * OTHER peer goes through raw wireguardif_output(), which never asks
+         * wg_mgr for a handshake the way our own TCP/UDP API paths do -- so
+         * if the initial kick in wg_apply_exit_node() raced DERP startup, or
+         * the session later dropped, nothing else would ever re-trigger it
+         * and fallback-routed traffic would silently die with no session to
+         * send on. */
+        now = ml_get_time_ms();
+        if (ml->exit_node_ip != 0 && ml->wg_netif && now - last_exit_node_check_ms > 5000) {
+            last_exit_node_check_ms = now;
+            int exit_idx = find_peer_by_ip(ml, ml->exit_node_ip);
+            if (exit_idx >= 0 && ml->peers[exit_idx].wg_peer_index >= 0) {
+                err_t is_up = wireguardif_peer_is_up((struct netif *)ml->wg_netif,
+                                                       (u8_t)ml->peers[exit_idx].wg_peer_index,
+                                                       NULL, NULL);
+                if (is_up != ERR_OK) {
+                    wg_mgr_trigger_handshake(ml, ml->exit_node_ip);
+                }
+            }
         }
 
         /* No trailing delay: the blocking receive above paces the loop and
