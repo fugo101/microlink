@@ -293,6 +293,50 @@ static err_t wg_udp_output_pbuf_cb(uint32_t dest_ip, uint16_t dest_port,
     return wg_udp_sendto_any_ctx(q, &dst, dest_port);
 }
 
+/* Custom pbuf wrapping a SPIRAM-backed payload for the WG magicsock TX path.
+ * lwIP's PBUF_RAM pool lives in internal DRAM and fragments under sustained
+ * high packet rate (observed ~140pps causing periodic mem_malloc failure on
+ * ~1312-byte WG packets); this moves the per-packet payload to SPIRAM.
+ *
+ * Only the byte-buffer callback below uses it. wireguardif prefers the
+ * zero-copy wg_udp_output_pbuf_cb() whenever it is registered (it always is,
+ * see wg_init_interface()), so this covers the fallback path only; the
+ * encrypted pbuf that the zero-copy path sends is allocated inside
+ * wireguardif.
+ *
+ * Uses PBUF_RAW as the layer (not PBUF_TRANSPORT): pbuf_add_header() (the
+ * non-forced call every TX path uses) unconditionally fails for PBUF_REF-type
+ * pbufs regardless of reserved headroom -- only pbuf_header_force(), which
+ * lwIP only calls on RX, respects it. udp_send() already falls back to
+ * chaining a small PBUF_RAM header pbuf in front of a PBUF_REF payload on
+ * every send either way, so reserving header space in this buffer would be
+ * dead weight -- and computing that reservation by hand is exactly what
+ * caused a corrupted-offset bug in the source fork this was ported from.
+ * Ported from Csontikka/microlink's `f1de3143`, simplified after verifying
+ * against lwIP's pbuf.c/udp.c (see FORK_PRS.md #33). */
+typedef struct {
+    struct pbuf_custom pc;
+    void *payload_mem;
+} ml_spiram_pbuf_t;
+
+static void ml_spiram_pbuf_free_fn(struct pbuf *p) {
+    ml_spiram_pbuf_t *wrap = (ml_spiram_pbuf_t *)p;
+    heap_caps_free(wrap->payload_mem);
+    heap_caps_free(wrap);
+}
+
+static struct pbuf *wg_alloc_tx_pbuf(const uint8_t *data, uint16_t len) {
+    ml_spiram_pbuf_t *wrap = heap_caps_malloc(sizeof(*wrap), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    if (!wrap) return NULL;
+    wrap->payload_mem = ml_psram_malloc(len);
+    if (!wrap->payload_mem) { heap_caps_free(wrap); return NULL; }
+    memcpy(wrap->payload_mem, data, len);
+    wrap->pc.custom_free_function = ml_spiram_pbuf_free_fn;
+    struct pbuf *p = pbuf_alloced_custom(PBUF_RAW, len, PBUF_REF, &wrap->pc, wrap->payload_mem, len);
+    if (!p) { heap_caps_free(wrap->payload_mem); heap_caps_free(wrap); return NULL; }
+    return p;
+}
+
 static err_t wg_udp_output_cb(uint32_t dest_ip, uint16_t dest_port,
                                 const uint8_t *data, size_t len, void *ctx) {
     microlink_t *ml = (microlink_t *)ctx;
@@ -309,9 +353,9 @@ static err_t wg_udp_output_cb(uint32_t dest_ip, uint16_t dest_port,
 
     if (!s_wg_output_pcb) return ERR_CONN;
 
-    struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, len, PBUF_RAM);
+    if (len > 0xFFFF) return ERR_VAL;
+    struct pbuf *p = wg_alloc_tx_pbuf(data, (uint16_t)len);
     if (!p) return ERR_MEM;
-    memcpy(p->payload, data, len);
 
     ip_addr_t dst;
     IP_SET_TYPE_VAL(dst, IPADDR_TYPE_V4);
