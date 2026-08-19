@@ -38,6 +38,7 @@ static const char *TAG = "microlink";
 #define NVS_KEY_WG_PUB      "wg_public"
 #define NVS_KEY_DISCO_PRI   "disco_pri"
 #define NVS_KEY_DISCO_PUB   "disco_pub"
+#define NVS_KEY_VPN_IP      "vpn_ip"
 
 /* X25519 from x25519.h */
 #include "x25519.h"
@@ -53,6 +54,8 @@ static void generate_keypair(uint8_t *private_key, uint8_t *public_key) {
     private_key[31] |= 64;
     x25519_base(public_key, private_key, 1);
 }
+
+static uint32_t load_vpn_ip_nvs(void);
 
 static esp_err_t load_or_generate_keys(microlink_t *ml) {
     nvs_handle_t nvs;
@@ -114,7 +117,44 @@ static esp_err_t load_or_generate_keys(microlink_t *ml) {
     }
 
     nvs_close(nvs);
+
+    /* Restore the last-known VPN IP. On a repeat registration of an
+     * already-known node, the control plane may omit Node.Addresses in both
+     * RegisterResponse and the initial MapResponse (see issue #72), leaving
+     * vpn_ip stuck at 0 despite the session otherwise working. */
+    ml->vpn_ip = load_vpn_ip_nvs();
+    if (ml->vpn_ip != 0) {
+        char ip_str[16];
+        microlink_ip_to_str(ml->vpn_ip, ip_str);
+        ESP_LOGI(TAG, "VPN IP restored from NVS: %s", ip_str);
+    }
     return ESP_OK;
+}
+
+/* Last VPN IP saved by ml_save_vpn_ip_nvs(), or 0 if there is none. */
+static uint32_t load_vpn_ip_nvs(void) {
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) {
+        return 0;
+    }
+    uint32_t saved_vpn_ip = 0;
+    size_t vpn_ip_len = sizeof(saved_vpn_ip);
+    if (nvs_get_blob(nvs, NVS_KEY_VPN_IP, &saved_vpn_ip, &vpn_ip_len) != ESP_OK ||
+        vpn_ip_len != sizeof(saved_vpn_ip)) {
+        saved_vpn_ip = 0;
+    }
+    nvs_close(nvs);
+    return saved_vpn_ip;
+}
+
+void ml_save_vpn_ip_nvs(uint32_t vpn_ip) {
+    nvs_handle_t nvs;
+    if (nvs_open(NVS_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) {
+        return;
+    }
+    nvs_set_blob(nvs, NVS_KEY_VPN_IP, &vpn_ip, sizeof(vpn_ip));
+    nvs_commit(nvs);
+    nvs_close(nvs);
 }
 
 /* ============================================================================
@@ -322,7 +362,9 @@ static void ml_release_run_resources(microlink_t *ml) {
      * start when the NVS cache is non-empty. */
     memset(ml->peers, 0, sizeof(ml->peers));
     ml->peer_count = 0;
-    ml->vpn_ip = 0;
+    /* Back to the persisted VPN IP (0 if none) rather than 0: the next
+     * registration may omit Node.Addresses again (see issue #72). */
+    ml->vpn_ip = load_vpn_ip_nvs();
     ml->derp.connected = false;
     ml->disco_local_port = 0;
     ml->stun_public_ip = 0;

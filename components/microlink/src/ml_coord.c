@@ -1428,7 +1428,11 @@ static int do_register(microlink_t *ml, ml_noise_state_t *noise) {
             if (addr) {
                 unsigned a, b, c, d;
                 if (sscanf(addr, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
-                    ml->vpn_ip = (a << 24) | (b << 16) | (c << 8) | d;
+                    uint32_t new_ip = (a << 24) | (b << 16) | (c << 8) | d;
+                    if (new_ip != ml->vpn_ip) {
+                        ml->vpn_ip = new_ip;
+                        ml_save_vpn_ip_nvs(ml->vpn_ip);
+                    }
                     char ip_str[16];
                     microlink_ip_to_str(ml->vpn_ip, ip_str);
                     ESP_LOGI(TAG, "Our VPN IP: %s", ip_str);
@@ -1881,20 +1885,27 @@ static void parse_self_node_from_map(microlink_t *ml, cJSON *map_json) {
     cJSON *node = cJSON_GetObjectItem(map_json, "Node");
     if (!node) return;
 
-    /* Extract VPN IP if not already set */
-    if (ml->vpn_ip == 0) {
-        cJSON *addresses = cJSON_GetObjectItem(node, "Addresses");
-        if (addresses && addresses_ip6(addresses, ml->vpn_ip6)) ml->has_vpn_ip6 = true;
-        if (addresses && cJSON_GetArraySize(addresses) > 0) {
-            const char *addr = cJSON_GetArrayItem(addresses, 0)->valuestring;
-            if (addr) {
-                unsigned a, b, c, d;
-                if (sscanf(addr, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
-                    ml->vpn_ip = (a << 24) | (b << 16) | (c << 8) | d;
-                    char ip_str[16];
-                    microlink_ip_to_str(ml->vpn_ip, ip_str);
-                    ESP_LOGI(TAG, "Our VPN IP: %s", ip_str);
+    /* Extract our VPN IPs from Node.Addresses whenever the server sends
+     * them. vpn_ip may already hold the NVS-persisted value from init, so
+     * this must not be gated on vpn_ip == 0: that would skip the IPv6
+     * address (has_vpn_ip6) on every boot after the first and keep a stale
+     * IPv4 address if the control plane assigned a new one. The NVS value
+     * is only the fallback for when Addresses is elided. */
+    cJSON *addresses = cJSON_GetObjectItem(node, "Addresses");
+    if (addresses && addresses_ip6(addresses, ml->vpn_ip6)) ml->has_vpn_ip6 = true;
+    if (addresses && cJSON_GetArraySize(addresses) > 0) {
+        const char *addr = cJSON_GetArrayItem(addresses, 0)->valuestring;
+        if (addr) {
+            unsigned a, b, c, d;
+            if (sscanf(addr, "%u.%u.%u.%u", &a, &b, &c, &d) == 4) {
+                uint32_t new_ip = (a << 24) | (b << 16) | (c << 8) | d;
+                if (new_ip != ml->vpn_ip) {
+                    ml->vpn_ip = new_ip;
+                    ml_save_vpn_ip_nvs(ml->vpn_ip);
                 }
+                char ip_str[16];
+                microlink_ip_to_str(ml->vpn_ip, ip_str);
+                ESP_LOGI(TAG, "Our VPN IP: %s", ip_str);
             }
         }
     }
@@ -2540,6 +2551,7 @@ static void lp_handle_message(microlink_t *ml, const char *json, size_t len) {
                     uint32_t new_ip = (a << 24) | (b << 16) | (c << 8) | d;
                     if (new_ip != ml->vpn_ip) {
                         ml->vpn_ip = new_ip;
+                        ml_save_vpn_ip_nvs(ml->vpn_ip);
                         ESP_LOGI(TAG, "VPN IP updated via long-poll");
                     }
                 }

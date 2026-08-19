@@ -729,6 +729,11 @@ void ml_ota_confirm(void);         /* on CONNECTED: keep the new firmware */
  * Advertised as the "Local" endpoint. False if there is none. */
 bool ml_lan_ipv4(uint32_t *ip_out);
 
+/** Persist the current VPN IP to NVS so a reboot survives a registration
+ *  where the control plane omits Node.Addresses for an already-known node
+ *  (see issue #72). Best-effort; failures are not fatal. */
+void ml_save_vpn_ip_nvs(uint32_t vpn_ip);
+
 /* ml_net_io.c */
 void ml_net_io_task(void *arg);
 
