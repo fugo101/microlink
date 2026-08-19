@@ -123,16 +123,6 @@ menu "MicroLink V2 Configuration"
             The blob is PSRAM-backed in memory. Ensure your NVS partition is
             large enough for the configured value.
 
-    config ML_CONFIG_HTTPD
-        bool "Start the port-80 config web server"
-        default y
-        help
-            The config module always loads its NVS settings at init; this
-            option only controls the embedded HTTP server (web UI + REST).
-            Disabling saves ~7-8 KB of internal RAM (httpd task stack and
-            bookkeeping) on RAM-tight boards. With it off, provisioning a
-            fresh device needs a build with it on, or direct NVS writes.
-
     config ML_PEER_UPDATE_QUEUE_DEPTH
         int "Peer-update queue depth"
         default 400
@@ -679,6 +669,21 @@ menu "MicroLink V2 Configuration"
                 Settings persist in NVS across reboots. The peer allowlist
                 controls which peers receive outbound DISCO probes — on large
                 tailnets this prevents wg_mgr flooding and reduces latency.
+
+        config ML_CONFIG_HTTPD
+            bool "Start the port-80 config web server"
+            depends on ML_ENABLE_CONFIG_HTTPD
+            default y
+            help
+                Only takes effect when ML_ENABLE_CONFIG_HTTPD is also on (this
+                option is hidden/forced off in menuconfig otherwise). That
+                option compiles the config module in or out entirely; this one
+                only controls whether the embedded HTTP server (web UI + REST)
+                actually starts listening on port 80. NVS settings still load
+                either way. Disabling saves ~7-8 KB of internal RAM (httpd
+                task stack and bookkeeping) on RAM-tight boards. With it off,
+                provisioning a fresh device needs a build with it on, or
+                direct NVS writes.
 
         config ML_CONFIG_HTTPD_OTA
             bool "Firmware upload (POST /api/ota)"
