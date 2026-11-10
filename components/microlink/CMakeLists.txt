@@ -24,6 +24,10 @@ set(SRCS
     "src/ml_config_httpd.c"
 )
 
+if(CONFIG_ML_WG_TS_PERSIST)
+    list(APPEND SRCS "src/ml_wg_ts_nvs.c")
+endif()
+
 # WireGuard (wireguard-lwip, BSD-3-Clause) is a separate component,
 # wireguard_lwip: the components/wireguard_lwip submodule in a clone of this
 # repository (fugo101/wireguard-lwip), or the fugo101/wireguard_lwip registry

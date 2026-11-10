@@ -87,7 +87,7 @@ components/microlink/
 
 **PSRAM usage**: A single H2 receive buffer of `CONFIG_ML_H2_BUFFER_SIZE_KB` (512KB default) is allocated from PSRAM for the initial MapResponse fetch, then freed. It serves double duty — HTTP/2 frames are received into it, then the extracted MapResponse JSON is compacted in place (no separate JSON buffer). `CONFIG_ML_JSON_BUFFER_SIZE_KB` (512KB default) caps the size of a MapResponse accepted on the long-poll stream; that message buffer grows on demand up to the cap. Without PSRAM, reduce both, e.g. to 64 (supports ~30 peers max).
 
-**NVS namespaces**: `"microlink"` for keys (machine key, WG key, DISCO key), `"ml_peers"` for peer cache. `microlink_factory_reset()` erases both — must call before `microlink_init()`.
+**NVS namespaces**: `"microlink"` for keys (machine key, WG key, DISCO key), `"ml_peers"` for the peer cache (`"tbl"`) and saved WireGuard handshake timestamps (`"wgts1"`, `ml_wg_ts_nvs.c`). `microlink_factory_reset()` erases both namespaces — must call before `microlink_init()`.
 
 ## Required sdkconfig Settings
 

@@ -936,6 +936,16 @@ static bool wg_add_fallback_route(microlink_t *ml, ml_peer_t *p) {
     return true;
 }
 
+#ifdef CONFIG_ML_WG_TS_PERSIST
+/* remote_initiation_accepted: runs on the rx path (this task, or the tcpip
+ * thread in zero-copy mode) right after the handshake response is sent.
+ * Only flag the slot - ml_wg_ts_nvs_poll() reads and saves it from our loop. */
+static void wg_initiation_accepted_cb(struct netif *netif, u8_t peer_index) {
+    (void)netif;
+    ml_wg_ts_nvs_mark_dirty(peer_index);
+}
+#endif
+
 static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
     /* Peer allowlist filter: don't waste WG slots on non-allowed peers.
      * Still process updates for existing peers (they may become allowed later). */
@@ -991,6 +1001,8 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
             ESP_LOGI(TAG, "Peer %s changed VPN IP, re-installing", update->hostname);
         }
         if (e->wg_peer_index >= 0 && ml->wg_netif) {
+            /* Capture a pending handshake timestamp before the slot is freed */
+            ml_wg_ts_nvs_poll(ml, false);
             wireguardif_remove_peer((struct netif *)ml->wg_netif, (u8_t)e->wg_peer_index);
         }
         e->wg_peer_index = -1;
@@ -1174,12 +1186,26 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
 
         wg_peer.keep_alive = 25;
 
+#ifdef CONFIG_ML_WG_TS_PERSIST
+        /* Restore the greatest handshake timestamp seen from this peer, so an
+         * initiation captured before the last reboot or before this
+         * (re-)install (VPN IP change, eviction, sweep and re-add) can't be
+         * replayed (GHSA-7grw-r329-8g8c, release audit I2). Every
+         * wireguardif_remove_peer() here first saves the pending value with
+         * ml_wg_ts_nvs_poll(). Timestamps from before 2020 (peer clock never
+         * set) are not saved, so such a peer still starts from zero. */
+        if (ml_wg_ts_nvs_load(p->public_key, wg_peer.greatest_timestamp)) {
+            ESP_LOGD(TAG, "Restored handshake timestamp for %s", p->hostname);
+        }
+        wg_peer.remote_initiation_accepted = wg_initiation_accepted_cb;
+#else
         /* greatest_timestamp starts at zero on every (re-)install (VPN IP
-         * change, key rotation, eviction, sweep and re-add), so one captured
-         * initiation from this peer could be replayed once per re-install to
-         * move the endpoint until real traffic or DISCO moves it back
-         * (release audit I2). That is inherent to WireGuard (a reboot does
-         * the same) and is accepted. */
+         * change, key rotation, eviction, sweep and re-add) and on every
+         * reboot, so one captured initiation from this peer could be
+         * replayed once each time to move the endpoint until real traffic or
+         * DISCO moves it back (release audit I2). CONFIG_ML_WG_TS_PERSIST
+         * closes this. */
+#endif
         u8_t wg_peer_idx = WIREGUARDIF_INVALID_INDEX;
         err_t wg_err = wireguardif_add_peer(netif, &wg_peer, &wg_peer_idx);
 
@@ -1263,6 +1289,10 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
 static void remove_peer_idx(microlink_t *ml, int idx) {
     ml_peer_t *p = &ml->peers[idx];
     if (ml->wg_netif && p->wg_peer_index >= 0) {
+        /* Capture a pending handshake timestamp before the slot is freed. The
+         * saved value is kept (not removed with the NVS cache entry) so the peer
+         * stays protected if it rejoins with the same key. */
+        ml_wg_ts_nvs_poll(ml, false);
         wireguardif_remove_peer((struct netif *)ml->wg_netif, (u8_t)p->wg_peer_index);
     }
     p->wg_peer_index = -1;
@@ -1400,6 +1430,8 @@ static void wg_reinstall_peer(microlink_t *ml, int idx) {
     u->online_valid = true;
 
     if (ml->wg_netif && p->wg_peer_index >= 0) {
+        /* Capture a pending handshake timestamp; add_peer() restores it */
+        ml_wg_ts_nvs_poll(ml, false);
         wireguardif_remove_peer((struct netif *)ml->wg_netif, (u8_t)p->wg_peer_index);
     }
     p->wg_peer_index = -1;
@@ -2908,6 +2940,9 @@ void ml_wg_mgr_task(void *arg) {
             ESP_LOGD(TAG, "wireguardif_periodic: %lu ms", (unsigned long)dt);
         }
 
+        /* Save handshake timestamps flagged by the rx path (rate-limited flash write) */
+        ml_wg_ts_nvs_poll(ml, false);
+
         /* Periodic DISCO probes (every 1s check) */
         now = ml_get_time_ms();
         if (now - last_disco_probe_ms > 1000) {
@@ -2945,6 +2980,7 @@ void ml_wg_mgr_task(void *arg) {
     }
 
     /* Shutdown WireGuard interface */
+    ml_wg_ts_nvs_poll(ml, true);  /* Write pending handshake timestamps now */
     wg_teardown_interface(ml);
     for (int i = 0; i < ML_MAX_PEERS; i++) {
         __atomic_store_n(&ml->wg_session_up_ip[i], 0, __ATOMIC_RELEASE);

@@ -233,6 +233,8 @@ override the Kconfig defaults at runtime.
 | `ML_DERP_VERIFY_CERT` | y | Verify DERP TLS certificates against the ESP-IDF CA bundle. |
 | `ML_PRIORITY_PEER_IP` | "" | Same as `priority_peer_ip`. |
 | `ML_NVS_MAX_PEERS` | 64 | Peers cached in NVS (92 bytes each). |
+| `ML_WG_TS_PERSIST` | y | Save each peer's greatest WireGuard handshake timestamp to NVS so a captured handshake can't be replayed after a reboot. One blob in the `ml_peers` namespace, 28 bytes per peer, up to 32 peers (~0.9 KB). Timestamps from before 2020 (peer clock not set) are not saved. |
+| `ML_WG_TS_FLUSH_INTERVAL_S` | 120 | Minimum seconds between those writes (10–86400). Pending values are also written on `esp_restart()` and `microlink_stop()`; a panic or power loss can lose up to this much. Raise it to cut flash wear on large tailnets. |
 | `ML_H2_BUFFER_SIZE_KB` / `ML_JSON_BUFFER_SIZE_KB` | 512 / 512 | Map-response buffers (PSRAM if present). Lower on boards without PSRAM. |
 | `ML_ZERO_COPY_WG` | n | High-throughput receive path on a raw lwIP PCB (contributed by dj-oyu). |
 | `ML_UDP_RX_TASK_PRIO` | 7 | UDP callback task priority. |
@@ -486,6 +488,7 @@ paths, control-plane PINGs every 5 s), so the device is never fully idle while c
 | Connected but unreachable, high latency | Wrong DERP region: set `CONFIG_ML_DERP_REGION`. Symmetric NAT (logged at boot) prevents direct paths. |
 | Peers missing | Peer table full (`Peer table full` in the log): raise `ML_MAX_PEERS` or set a priority peer. |
 | `TLS handshake failed` / certificate not accepted | Private CA on a self-hosted DERP/HTTPS server (see Custom control servers). |
+| Peer rejected with `handshake replay` | The peer's clock once ran ahead and was then set back, and this device keeps the greatest timestamp across reboots (`CONFIG_ML_WG_TS_PERSIST`). Call `microlink_clear_handshake_timestamps()` (keys are kept), then reboot. |
 | Map response truncated or out of memory | Raise the H2/JSON buffer sizes or enable PSRAM. |
 | Cellular `SIM not detected` / no reply to AT | Wiring (TX/RX crossed), modem power supply, baud rate. |
 | Cellular `PPP CHAP authentication failed` | Wrong PPP credentials or APN; try empty credentials (PAP). |
@@ -548,6 +551,31 @@ espkvm (ESP-IDF 6), MedAouadhi and TimelyToga.
 [CamM2325/microlink](https://github.com/CamM2325/microlink). It tracks
 upstream and carries a small set of fork-only fixes and APIs on top.
 
+### What the fork carries
+
+- **Handshake-timestamp persistence** (GHSA-7grw-r329-8g8c): each peer's greatest received
+  WireGuard handshake timestamp is saved to NVS, so a captured initiation can't be replayed after
+  a reboot (`ML_WG_TS_PERSIST`, `ML_WG_TS_FLUSH_INTERVAL_S`, `microlink_clear_handshake_timestamps()`).
+- **Tailnet fallback peer**: `microlink_set_exit_node()` routes tailnet-range destinations that are
+  not in the local peer table through a designated peer; `microlink_get_netif_impl()`.
+- **DERP**: retry-forever reconnect backoff plus an RX-liveness watchdog; a larger TLS write
+  backpressure budget, `TCP_NODELAY` and single-write (coalesced) packets; TLS session resumption
+  and a longer connect timeout.
+- **Control plane**: the VPN IP is persisted in NVS (survives a control plane that omits
+  `Node.Addresses`); behind a captive portal the control-plane client retries every 5 minutes
+  instead of on its normal reconnect backoff.
+- **DISCO**: PONG replies are rate-limited once a direct path is trusted; a direct path stays
+  trusted for 60 s and is kept while data is still flowing; one tick of yield per peer in the probe
+  loop.
+- **Memory and build**: magicsock TX pbufs in SPIRAM; the config UI's temperature-sensor code is
+  gated on `CONFIG_SOC_TEMP_SENSOR_SUPPORTED`.
+- **APIs and options**: `microlink_has_stored_credentials()`, `microlink_reap_orphans()`,
+  `ML_CONFIG_HTTPD` (skip starting the config web server), `ML_PEER_UPDATE_QUEUE_DEPTH`, and
+  `ML_HOSTINFO_OS` (default `"esp32"`; upstream reports `"linux"`).
+
+[FORK_PRS.md](FORK_PRS.md) and [UPSTREAM_PRS.md](UPSTREAM_PRS.md) record where each change came
+from and what has been synced with upstream.
+
 ### Installation
 
 As a component in your own project, via the ESP Component Registry:
@@ -588,6 +616,20 @@ not a vendored copy. It's only needed to build the examples in *this* repo; cons
 ### ESP-IDF 6.x compatibility
 
 [ESP_IDF_6X_COMPAT.md](ESP_IDF_6X_COMPAT.md) is the historical record of the fork's original ESP-IDF 6.x patches.
+
+### Credits
+
+The fork is maintained by [fugo101](https://github.com/fugo101). Its fork-only fixes were adapted
+from these forks of CamM2325/microlink (details per change in [FORK_PRS.md](FORK_PRS.md)):
+[cplewes](https://github.com/cplewes/microlink) (DERP TLS session resumption, captive-portal
+backoff, per-peer DISCO yield, teardown fixes),
+[Csontikka](https://github.com/Csontikka/microlink) (DERP backpressure and liveness fixes, DISCO
+trust gate, SPIRAM TX pbufs),
+[AELovelace](https://github.com/AELovelace/LAIN-MicrolinkRouter) (tailnet fallback peer),
+[antmanler](https://github.com/antmanler/microlink) (`ML_CONFIG_HTTPD`, peer-update queue depth),
+[liestrela](https://github.com/liestrela/microlink) (temperature-sensor gating) and
+[djorr5](https://github.com/djorr5/microlink) (H2 receive window sizing, since replaced by
+upstream's buffers).
 
 ## License
 

@@ -218,6 +218,10 @@ esp_err_t microlink_factory_reset(void) {
     return ESP_OK;
 }
 
+esp_err_t microlink_clear_handshake_timestamps(void) {
+    return ml_wg_ts_nvs_clear();
+}
+
 /* ============================================================================
  * Task Lifecycle
  *
@@ -410,7 +414,10 @@ static void ml_release(microlink_t *ml) {
     last = (--s_live_contexts <= 0);
     if (s_live_contexts < 0) s_live_contexts = 0;
     portEXIT_CRITICAL(&s_orphan_mux);
-    if (last) ml_peer_nvs_deinit();
+    if (last) {
+        ml_peer_nvs_deinit();
+        ml_wg_ts_nvs_deinit();
+    }
 
     ESP_LOGI(TAG, "Destroyed");
 }
@@ -602,6 +609,7 @@ microlink_t *microlink_init(const microlink_config_t *config) {
 
     /* Initialize peer NVS cache */
     ml_peer_nvs_init();
+    ml_wg_ts_nvs_init(ml);
 
     /* Initialize HTTP config server (loads NVS peer allowlist + settings) */
     ml->config_httpd = ml_config_httpd_init();
