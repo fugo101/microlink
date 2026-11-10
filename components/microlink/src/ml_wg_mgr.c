@@ -1144,11 +1144,11 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
 
         /* Allowed IP: PEER's VPN IP (the configured tailnet-range fallback
          * peer also gets 0.0.0.0/0 below, see wg_add_fallback_route()).
-         * wireguard-lwip uses allowed_ip for TWO purposes:
-         * 1. Outbound routing: peer_lookup_by_allowed_ip() matches DESTINATION
-         *    IP to find which peer to route to (wireguardif.c:338)
-         * 2. Inbound validation: checks decrypted packet SOURCE IP matches
-         *    peer's allowed_source_ips (wireguardif.c:507)
+         * wireguard-lwip uses allowed_ip for TWO purposes, both with the same
+         * longest-prefix lookup (peer_lookup_by_allowed_ip()):
+         * 1. Outbound routing: the DESTINATION IP picks the peer.
+         * 2. Inbound validation: the decrypted packet's SOURCE IP must route
+         *    back to the peer that sent it.
          * Must be set to the PEER's VPN IP for both to work correctly. */
         uint8_t ip_a = (p->vpn_ip >> 24) & 0xFF;
         uint8_t ip_b = (p->vpn_ip >> 16) & 0xFF;
