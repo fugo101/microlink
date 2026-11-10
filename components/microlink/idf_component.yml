@@ -1,4 +1,4 @@
-version: "3.2.1"  # x-release-please-version
+version: "3.2.2"  # x-release-please-version
 description: >-
   Tailscale-compatible WireGuard VPN client for ESP32 (FuGo fork of
   CamM2325/microlink, ESP-IDF 5.3 to 6.x): Noise control protocol, DISCO/STUN
