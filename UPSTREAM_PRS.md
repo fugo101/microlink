@@ -5,6 +5,10 @@ been cherry-picked into this fork, and why the rest were skipped. Exists so a fu
 upstream (or a future `update.sh` run) doesn't double-apply what's already here, and so the
 reasoning for skipping the rest doesn't have to be rediscovered.
 
+> **Superseded by the 2026-12 sync (see the last section).** The fork is now rebased on upstream
+> `ebfd26a`; the table rows below keep the pre-sync commit ids (`5d8369c`, `1314bab`, ...) for
+> history, and those commits no longer exist in the rebased history.
+
 **Upstream status as of 2026-08-14:** last commit `216da33` on 2026-03-17 (~5 months). Six PRs open,
 zero maintainer comments or reviews on any of them. All six are based on exactly `216da33` — the
 commit our own compat work (`fce0875` onward) also sits on top of.
@@ -60,3 +64,115 @@ Running the script as written would have rebased the wrong, stale branch and cou
 covers the "is upstream ahead of us" question the script existed for, without the force-push risk.
 See [ESP_IDF_6X_COMPAT.md](ESP_IDF_6X_COMPAT.md)'s Maintenance section for the manual cherry-pick
 recipe that replaces it.
+
+## 2026-12 upstream sync
+
+In December 2026 the fork was rebased onto `CamM2325/microlink` `ebfd26a` (upstream was 210 commits
+ahead; the fork carried 61 non-merge commits plus 7 merge commits on the old merge-base `216da33`).
+`upstream/main` is now an ancestor of the fork's `main`, so GitHub reports 0 commits behind. The
+merge commits were flattened. Where upstream fixed the same problem, upstream's mechanism won and
+the fork commit was dropped (or reduced to the missing remainder).
+
+### Fork commits dropped as duplicates
+
+| Fork commit | What it did | Upstream evidence |
+|---|---|---|
+| `5d8369c` (PR #4, upstream PR #21) | don't pre-install unvalidated peer endpoints | same patch as upstream `da55beb` (`git cherry` marks it `-`) |
+| `1314bab` (PR #5, upstream PR #20) | deliver decrypted RX through `netif->input` | upstream `5c8d60c` (Kentaro Kuribayashi, "deliver decrypted RX packets via netif->input, not ip_input"); the file was the vendored `wireguardif.c`, and wireguard-lwip 2.0.0 carries it too |
+| `be5c0e3` | docs note in the vendored wireguard README | the vendored copy is gone (the `components/wireguard_lwip` submodule replaces it) |
+| `82e5518` (PR #6, upstream PR #23) | log `RegisterResponse.Error` | upstream `ml_coord.c` logs "Registration rejected by control plane: %s" (upstream `ae3d438` adds `ML_STATE_AUTH_FAILED`) |
+| `ea9237a` (PR #9) | `REQUIRES esp_driver_uart/esp_driver_gpio` for the cellular build | upstream lists both unconditionally |
+| `47b1ed0` (PR #53, rows 7 and 9) | `wg_udp_output_cb` thread safety, RX queue depth, MTU 1280, handshake gating | upstream `0de347e` + `08b0cf1` (thread safety), `b6e0954` (silent RX drops), `2748d1c` (1280 MTU), `a476b46` (stuck-on-DERP handshake gating) |
+| `7e52ba3` (PR #54, row 13) | retry the initial direct handshake | upstream `a476b46` (`last_hs_kick_ms`, `MAX_TIMER_HANDSHAKES`) and `787cf01` (rate-limited pong-triggered kicks) |
+| `00f168d` (PR #58) | stream-liveness watchdog for dead mapSessions | upstream `1329861` (`stream5_heard` bookkeeping in `ml_coord.c`) |
+| `2f7c469` (PR #67) | add an ESP-IDF v6.1 CI cell | upstream `ci.yml` already builds v6.1.1; the fork job it edited is gone |
+
+### Fork commits kept in reduced form
+
+The rest of each commit was dropped because upstream already has it; only the listed remainder stays.
+
+| Fork commit | What stays |
+|---|---|
+| `fce0875` (ESP-IDF 6.x compat) | `microlink_has_stored_credentials()`, `ESP_IDF_6X_COMPAT.md`, CLAUDE.md; the `netif->state` guard around the link-flag change moved into `wg_netif_bring_up_in_tcpip()` and now also wraps upstream's teardown (`wg_netif_remove_in_tcpip()`, `netif_set_down_in_tcpip()`) |
+| `2aedd0a` (PR #22 subset) | `ML_HOSTINFO_OS` Kconfig, default `"esp32"` (upstream reports `"linux"`) |
+| `6a7d8c5` (liveness bitmask) | public `microlink_reap_orphans()` as a thin wrapper over upstream's `ml_reap_orphans()` |
+| `5475faa` (`ML_CONFIG_HTTPD`) | the toggle, plus `ML_PEER_UPDATE_QUEUE_DEPTH` (default 400, upstream's value; the fork's 3.x value was 32) |
+| `e46aa5e` (DISCO starvation) | 60 s trust duration and the `data_flowing` gate; the NAT-rebind hunk was dropped |
+| `1757ef4` (DERP backpressure) | 300-retry write budget, `TCP_NODELAY`, coalesced single write; the hot-spin pacing was dropped for upstream's `derp_idle_wait()` |
+| `2694ec0` (peer sweep) | only the richer "DISCO decrypt failed (from X via DERP/direct, disco_key=...)" log |
+| `802944c` (H2 buffers) | nothing but the FORK_PRS update; upstream's `ML_JSON_BUFFER_SIZE_KB` returns and the free-heap clamp is gone (CLAUDE.md PSRAM paragraph updated) |
+| `f3c2128` (fallback peer) | re-implemented on wireguard-lwip 2.0: `wg_add_fallback_route()` installs 0.0.0.0/0 next to the peer's /32 through `wireguardif_add_allowed_ip()` |
+
+### What the fork still carries (not in upstream)
+
+Handshake-timestamp persistence (`ml_wg_ts_nvs.c`, GHSA-7grw-r329-8g8c; `ML_WG_TS_PERSIST`,
+`ML_WG_TS_FLUSH_INTERVAL_S`, `microlink_clear_handshake_timestamps()`); the tailnet fallback peer
+(`microlink_set_exit_node()`, `microlink_get_netif_impl()`); DERP retry-forever with an RX watchdog,
+write backpressure budget, `TCP_NODELAY`, coalesced writes and TLS session resumption; the persisted
+VPN IP; captive-portal backoff; the DISCO PONG rate limit, per-peer probe yield, 60 s trust with the
+`data_flowing` gate, and the direct handshake gated on DISCO trust; SPIRAM TX pbufs on the byte-buffer
+fallback path; temp-sensor gating on `CONFIG_SOC_TEMP_SENSOR_SUPPORTED`;
+`microlink_has_stored_credentials()`, `microlink_reap_orphans()`, `ML_CONFIG_HTTPD`,
+`ML_PEER_UPDATE_QUEUE_DEPTH`, `ML_HOSTINFO_OS` default `"esp32"`; the `components/wireguard_lwip`
+submodule (`fugo101/wireguard-lwip` 2.0.0) instead of upstream's vendored copy; release-please
+publishing to the `fugo101` registry namespace.
+
+### Accepted upstream defaults (breaking for 3.x users)
+
+ACL enforcement (`ML_PACKET_FILTER_ENFORCE`), DERP certificate verification (`ML_DERP_VERIFY_CERT`),
+config web server Basic auth and tailnet-only access, `microlink_send()` returning
+`ESP_ERR_NOT_SUPPORTED`, `ML_STOP_TIMEOUT_MS` 30 s. Together with `wireguard_lwip` 2.0.0 these make
+the release `4.0.0`.
+
+### Candidate PRs to offer CamM2325
+
+1. **ESP-IDF 6 `esp_netif_lwip.c` reads `netif->state` as `esp_netif_t *`.** In
+   `netif_callback_fn()` (ESP-IDF 6.1, `components/esp_netif/lwip/esp_netif_lwip.c`),
+   `lwip_get_esp_netif()` returns `(esp_netif_t *)netif->state` when `LWIP_ESP_NETIF_DATA` is off (PPP
+   and bridge support both disabled), and the callback then writes `esp_netif->last_status_up` on every
+   link or admin status change. For the WireGuard netif that pointer is a `struct wireguard_device`,
+   so the write lands inside it. Upstream's vendored `wireguardif.c` no longer hides `netif->state`
+   around the link-flag change, and upstream's own teardown in `ml_wg_mgr.c`
+   (`wg_netif_remove_in_tcpip()`: `netif_set_link_down()`, `netif_set_down()`, `netif_remove()`;
+   `netif_set_down_in_tcpip()` for a leaked netif) runs with `netif->state` = the device as well, so
+   every `microlink_stop()`/`microlink_destroy()` hits it. The fork's fix has three parts: hide
+   `netif->state` (NULL, restore after) around the link change inside wireguard-lwip 2.0.0, plus a
+   registry there for other tasks to find the device; hide it around `netif_set_up()`/
+   `netif_set_link_up()` at bring-up; and hide it around the teardown calls above. Found while reading
+   the sources during the sync; not reproduced on hardware (conformance CI runs ESP-IDF 5.5, which
+   has no such callback).
+2. **`wireguardif`: peer `valid` flag set without the state lock** in `peer_init` (upstream
+   `wireguardif.c` around line 1280).
+3. **`wireguardif`: IPv6 output does not call `tx_note`** (`wireguardif_output_ip6`), so the filter's
+   connection tracking misses outbound IPv6.
+4. Every fork-only fix above that upstream lacks, one scoped PR each: handshake-timestamp
+   persistence (security), DERP retry-forever + RX watchdog, DERP write backpressure/`TCP_NODELAY`/
+   coalescing, persisted `vpn_ip` (with `parse_self_node_from_map()` no longer skipping
+   `Node.Addresses` once `vpn_ip` is set: upstream's `vpn_ip == 0` guard never mattered there, but
+   with a restored IP it would lose the IPv6 address and keep a stale IPv4 one), captive-portal backoff, DISCO PONG rate limit, the DISCO trust
+   gate for direct handshakes, SPIRAM TX pbufs, DERP TLS session resumption, per-peer DISCO yield,
+   60 s trust with the `data_flowing` gate, temp-sensor gating, `microlink_has_stored_credentials()`,
+   and the tailnet fallback peer.
+
+Open question before offering the DISCO PONG rate limit: a 5 s limit against a 3 s ping cadence means
+the remote gets a PONG about every 6 s, close to Tailscale's 6.5 s trust window. It has not been
+seen to matter in the field.
+
+### Verification at the time of the sync
+
+`examples/basic_connect` builds for esp32s3 on ESP-IDF 6.1 (and on the 5.3.6 container for the
+config-httpd/`ML_WG_TS_PERSIST` variant) against `fugo101/wireguard-lwip` v2.0.0, also with
+`CONFIG_ML_MAX_PEERS=64` / `CONFIG_WIREGUARD_MAX_PEERS=64`, and with `CONFIG_ML_LOG_LEVEL_WARN=y`
+(`-DLOG_LOCAL_LEVEL=2` reaches `wireguardif.c`). The host tests pass, 8/8 under ASan/UBSan, run the
+way CI's host-tests job runs them (gcc on `ubuntu:24.04`, lwIP `STABLE-2_2_0`, cJSON v1.7.18).
+There was no hardware validation.
+
+### Follow-ups
+
+- Stop/start (and `ml_net_switch` failover) on ESP-IDF 6.x with neither PPP nor bridge support, on
+  hardware or QEMU, to confirm the teardown `netif->state` guard; CI's conformance job runs 5.5.
+- `fugo101/wireguard-lwip`: the `WIREGUARD_LOG_LEVEL` help shows
+  `idf_component_get_property(wg_lib wireguard_lwip ...)`, which fails for a registry consumer (the
+  component is `fugo101__wireguard_lwip` there); microlink looks the name up in `BUILD_COMPONENTS`.
+  That repo also has no CodeQL workflow; microlink's CodeQL job now checks the submodule out.
+

@@ -72,11 +72,14 @@ components/microlink/
     ml_net_switch.c       — WiFi/cellular switching, health monitoring, rebind
     ml_config_httpd.c     — Web UI + REST API
     ml_zerocopy.c         — Zero-copy WG receive via raw lwIP PCB
-    nacl_box.c / x25519.c — Crypto primitives
-  components/wireguard_lwip/
-    src/wireguard.c       — WireGuard protocol state machine
-    src/wireguardif.c     — lwIP netif integration
-    src/crypto/           — ChaCha20-Poly1305, BLAKE2s, X25519
+    ml_wg_ts_nvs.c        — WG handshake timestamps in NVS (fork-only, ML_WG_TS_PERSIST)
+    ml_filter.c / ml_routes.c / ml_nat66.c — tailnet ACLs, subnet routes, IPv6 exit node
+    ml_ota.c / ml_stun.c / ml_coord_tls.c — OTA over the tailnet, STUN, control-plane TLS
+    nacl_box.c            — DISCO crypto_box (X25519 etc. come from wireguard_lwip)
+components/wireguard_lwip/   — git submodule: fugo101/wireguard-lwip (separate component)
+  src/wireguard.c         — WireGuard protocol state machine
+  src/wireguardif.c       — lwIP netif integration
+  src/crypto/             — ChaCha20-Poly1305, BLAKE2s, X25519
 ```
 
 ### Key Design Decisions

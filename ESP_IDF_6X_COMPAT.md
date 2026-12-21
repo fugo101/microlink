@@ -1,5 +1,14 @@
 # ESP-IDF 6.x Compatibility
 
+> **Historical.** This records the fork's original ESP-IDF 6.x patches. The 2026-12 upstream sync
+> (see [UPSTREAM_PRS.md](UPSTREAM_PRS.md)) superseded most of them: upstream now builds on
+> ESP-IDF 6 itself (cJSON switched by IDF version, mbedTLS 3 and 4 both supported), so patches 1-7
+> and 9 are gone, and WireGuard comes from the `fugo101/wireguard-lwip` 2.0 submodule. Of patch 8,
+> `ml_wg_mgr.c` still hides `netif->state` at bring-up (`wg_netif_bring_up_in_tcpip()`) and at
+> teardown (`wg_netif_remove_in_tcpip()`, `netif_set_down_in_tcpip()`); the `wireguardif.c` sites
+> are handled inside wireguard-lwip 2.0 (`wireguardif_netif_set_link()`).
+> `microlink_has_stored_credentials()` is still current.
+
 `esp-idf-6x-compat` was fast-forward merged into `main` on 2026-08-12 and is no longer a separate
 branch -- these patches live on `main`.
 

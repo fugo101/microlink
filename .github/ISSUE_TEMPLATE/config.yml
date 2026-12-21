@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Security vulnerability (private)
+  - name: Security vulnerability in this fork (private)
+    url: https://github.com/fugo101/microlink/security/advisories/new
+    about: Fork-only code or the wireguard_lwip submodule. Report privately — never in a public issue.
+  - name: Security vulnerability in upstream MicroLink (private)
     url: https://github.com/CamM2325/microlink/security/advisories/new
-    about: Please report security issues privately — never in a public issue.
+    about: Code shared with CamM2325/microlink. Report privately — never in a public issue.
   - name: Questions & ideas
     url: https://github.com/CamM2325/microlink/discussions
     about: Setup help, "is X possible?", and show-and-tell.
