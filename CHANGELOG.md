@@ -2,6 +2,46 @@
 
 ## [4.0.0](https://github.com/fugo101/microlink/compare/v3.2.2...v4.0.0) (2026-12-21)
 
+### Upstream sync
+
+This release rebases the fork onto **[CamM2325/microlink](https://github.com/CamM2325/microlink)** `main` (`ebfd26a`, 210 commits since the old merge-base). The fork is now 0 commits behind upstream, and its own changes sit on top as a thin layer: 52 fork commits were replayed with their authors kept, and 9 were dropped because upstream already fixes the same problem. `UPSTREAM_PRS.md` lists each drop with the upstream commit that replaces it.
+
+New from upstream:
+
+* **Subnet router and exit node**, including IPv6 subnet routes and an IPv6 exit node (NAT66).
+* **Tailnet ACLs enforced on the device** (packet filter, on by default).
+* **Firmware updates over the tailnet** with automatic rollback.
+* **Interactive login** without an auth key.
+* **Ethernet support**, plus a QEMU + Headscale conformance test in CI.
+* **Custom control planes** (Headscale or another non-Tailscale server over TLS).
+* **Event-driven idle** in the DERP, wg_mgr, net_io and coord tasks (lower power; light sleep possible).
+* **ESP-IDF 5.3 to 6.x**: mbedTLS 3 and 4 are both supported.
+* Upstream's pre-merge audit fixes across coord, DERP, UDP/TCP, zero-copy and WireGuard. They are thread-safety, memory-safety and shutdown fixes.
+
+Kept from the fork on top of upstream:
+
+* Handshake-timestamp persistence across reboots (GHSA-7grw-r329-8g8c). This includes `microlink_clear_handshake_timestamps()`, `ML_WG_TS_PERSIST` and `ML_WG_TS_FLUSH_INTERVAL_S`.
+* The tailnet fallback peer: `microlink_set_exit_node()` and `microlink_get_netif_impl()`.
+* DERP hardening: the DERP client retries forever with an RX watchdog, has a write backpressure budget, sets `TCP_NODELAY`, coalesces writes and resumes TLS sessions.
+* DISCO and path fixes: a persisted VPN IP, captive-portal backoff, the DISCO PONG rate limit, the trust gate for direct handshakes, a per-peer probe yield, and SPIRAM TX pbufs.
+* Fork-only APIs and options: `microlink_has_stored_credentials()`, `microlink_reap_orphans()`, `ML_CONFIG_HTTPD`, `ML_PEER_UPDATE_QUEUE_DEPTH`, and `ML_HOSTINFO_OS`, whose default is `"esp32"` (upstream reports `"linux"`).
+* WireGuard comes from the [`fugo101/wireguard-lwip`](https://github.com/fugo101/wireguard-lwip) **2.0.0** component (git submodule `components/wireguard_lwip`), not from upstream's vendored copy. 2.0.0 carries upstream's locking and endpoint hardening.
+* Fixed during the sync: `netif->state` is hidden around link and up/down changes at bring-up and teardown. Without that, ESP-IDF 6 builds without PPP or bridge support wrote into the WireGuard device. Upstream still has this bug; it is listed as a candidate PR.
+
+**Upgrading from 3.x:**
+
+* Read the breaking changes below. The main ones are:
+  * ACLs are enforced by default.
+  * DERP certificates are verified.
+  * The config web server needs a password.
+  * `microlink_send()` is gone; use `microlink_udp_*`/`microlink_tcp_*`.
+  * Boards without PSRAM must size `ML_H2_BUFFER_SIZE_KB`/`ML_JSON_BUFFER_SIZE_KB` themselves.
+* Registry users: depend on `fugo101/microlink: "^4.0.0"`. It pulls `fugo101/wireguard_lwip` ^2.0.0.
+* Git users: clone with `--recurse-submodules`. `main`'s history was rewritten by the rebase, so run `git fetch && git reset --hard origin/main` on an old clone. The `v3.x` tags still point at the old commits.
+* NVS data from 3.x is kept: keys, the peer cache and saved handshake timestamps.
+
+Hardware validation was not performed for this release. It was checked by CI: builds on ESP-IDF 5.3, 5.5 and 6.1 across all examples and config variants, host tests under ASan/UBSan, and the QEMU + Headscale conformance test (tunnel ping, exit node).
+
 
 ### ⚠ BREAKING CHANGES
 
