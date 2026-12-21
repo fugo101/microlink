@@ -18,6 +18,7 @@
 #include "ml_config_httpd.h"
 #include "esp_log.h"
 #include "esp_random.h"
+#include "esp_rom_sys.h"
 #include "esp_netif.h"
 #include "lwip/sockets.h"
 #include "lwip/netif.h"
@@ -381,6 +382,33 @@ static err_t wg_udp_output_cb(uint32_t dest_ip, uint16_t dest_port,
 /* ============================================================================
  * WireGuard Interface Initialization
  * ========================================================================== */
+
+/* The wireguard_device behind the WG netif, for code on the wg_mgr task.
+ * wireguard-lwip 2.0 hides netif->state (NULL) on tcpip_thread for the
+ * length of every link change it makes (ESP-IDF 6.x netif callback, see
+ * wireguardif_netif_set_link()), and wg_mgr runs on the other core, so a
+ * NULL read here can be that transient rather than a missing device. Look
+ * again before giving up, instead of dropping a packet or judging a live
+ * direct path dead. The hide lasts microseconds, so retry with short busy
+ * waits first (about 1 ms in all) and sleep a single tick only after that:
+ * at CONFIG_FREERTOS_HZ=100 one tick is 10 ms of stalled wg_mgr. Not for
+ * tcpip_thread itself. */
+#define WG_MGR_DEVICE_SPINS    20
+#define WG_MGR_DEVICE_SPIN_US  50
+static struct wireguard_device *wg_mgr_device(struct netif *netif) {
+    if (!netif) return NULL;
+    for (int tries = 0; tries <= WG_MGR_DEVICE_SPINS + 1; tries++) {
+        void *state = __atomic_load_n(&netif->state, __ATOMIC_ACQUIRE);
+        if (state) return (struct wireguard_device *)state;
+        if (tries < WG_MGR_DEVICE_SPINS) {
+            taskYIELD();
+            esp_rom_delay_us(WG_MGR_DEVICE_SPIN_US);
+        } else if (tries == WG_MGR_DEVICE_SPINS) {
+            vTaskDelay(1);
+        }
+    }
+    return NULL;
+}
 
 /* Splices netif into lwIP's global netif_list and brings it up. Like
  * netif_set_up()/netif_set_link_up() themselves, direct netif_list
@@ -805,7 +833,7 @@ static esp_err_t wg_init_interface(microlink_t *ml) {
 
     /* Verify WG device public key matches our expected key */
     {
-        struct wireguard_device *dev = (struct wireguard_device *)netif->state;
+        struct wireguard_device *dev = wg_mgr_device(netif);
         if (dev) {
             bool match = (memcmp(dev->public_key, ml->wg_public_key, 32) == 0);
             ESP_LOGI(TAG, "WG device pubkey: %02x%02x%02x%02x... %s ml->wg_public_key",
@@ -1060,10 +1088,16 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
 
         /* Table full: an ONLINE peer may replace an OFFLINE one that has no
          * WireGuard session (e.g. expired or long-gone nodes), so stale
-         * entries can't lock out live devices. */
-        if (idx < 0 && update->online_valid && update->online) {
-            struct wireguard_device *dev = ml->wg_netif ?
-                (struct wireguard_device *)((struct netif *)ml->wg_netif)->state : NULL;
+         * entries can't lock out live devices. When the WG device can't be
+         * read (netif->state still hidden by a link change), sessions are
+         * unknown: replace nobody this time rather than evict a peer whose
+         * session is still valid. */
+        struct wireguard_device *dev = NULL;
+        if (idx < 0 && update->online_valid && update->online && ml->wg_netif) {
+            dev = wg_mgr_device((struct netif *)ml->wg_netif);
+        }
+        if (idx < 0 && update->online_valid && update->online &&
+            (dev || !ml->wg_netif)) {
             for (int i = 0; i < ML_MAX_PEERS; i++) {
                 ml_peer_t *c = &ml->peers[i];
                 if (!c->active || c->online) continue;
@@ -1157,7 +1191,7 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
         /* Allowed IP: PEER's VPN IP (the configured tailnet-range fallback
          * peer also gets 0.0.0.0/0 below, see wg_add_fallback_route()).
          * wireguard-lwip uses allowed_ip for TWO purposes, both with the same
-         * longest-prefix lookup (peer_lookup_by_allowed_ip()):
+         * longest-prefix lookup (wg_peer_lookup_by_allowed_ip()):
          * 1. Outbound routing: the DESTINATION IP picks the peer.
          * 2. Inbound validation: the decrypted packet's SOURCE IP must route
          *    back to the peer that sent it.
@@ -1217,7 +1251,7 @@ static int add_peer(microlink_t *ml, const ml_peer_update_t *update) {
             }
 
             /* Verify the WG internal peer key matches what we passed */
-            struct wireguard_device *dev = (struct wireguard_device *)netif->state;
+            struct wireguard_device *dev = wg_mgr_device(netif);
             if (dev && wg_peer_idx < WIREGUARD_MAX_PEERS) {
                 struct wireguard_peer *wp = &dev->peers[wg_peer_idx];
                 bool key_match = (memcmp(wp->public_key, p->public_key, 32) == 0);
@@ -2029,7 +2063,7 @@ static void disco_apply_direct_path(microlink_t *ml, ml_peer_t *p, bool switched
      * answers DISCO but not WG gets an initiation every ~3 s
      * forever. Only kick when wireguard_lwip isn't already
      * retrying, and at most once per REKEY_ATTEMPT_TIME. */
-    struct wireguard_device *dev = (struct wireguard_device *)netif->state;
+    struct wireguard_device *dev = wg_mgr_device(netif);
     bool retrying = dev && p->wg_peer_index < WIREGUARD_MAX_PEERS &&
                     dev->peers[p->wg_peer_index].active;
     if (!retrying && (p->last_hs_kick_ms == 0 ||
@@ -2373,7 +2407,7 @@ static void process_wg_packet(microlink_t *ml, const ml_rx_packet_t *pkt) {
     }
 
     struct netif *netif = (struct netif *)ml->wg_netif;
-    void *device = netif->state;
+    void *device = wg_mgr_device(netif);
     if (!device) {
         free(pkt->data);
         return;
@@ -2674,19 +2708,25 @@ static void disco_periodic_probes(microlink_t *ml) {
          * has_direct_path so the upgrade probe re-fires, plus one extra PING
          * to recover trust faster than the heartbeat would. Only fall back to
          * DERP when the data path is ALSO stale. */
-        if (p->has_direct_path && now > p->trust_until_ms) {
+        /* No device to read last_rx from (netif->state still hidden after
+         * wg_mgr_device()'s retries): unknown, so leave the path as it is
+         * and decide on a later pass rather than reverting to DERP. */
+        bool trust_expired = p->has_direct_path && now > p->trust_until_ms;
+        struct wireguard_device *dev = NULL;
+        bool rx_unknown = false;
+        if (trust_expired && ml->wg_netif && p->wg_peer_index >= 0 &&
+            p->wg_peer_index < WIREGUARD_MAX_PEERS) {
+            dev = wg_mgr_device((struct netif *)ml->wg_netif);
+            rx_unknown = !dev;
+        }
+        if (trust_expired && !rx_unknown) {
             uint32_t last_rx_age_ms = 0xFFFFFFFF;
-            if (ml->wg_netif && p->wg_peer_index >= 0 &&
-                p->wg_peer_index < WIREGUARD_MAX_PEERS) {
-                struct netif *netif = (struct netif *)ml->wg_netif;
-                struct wireguard_device *dev = (struct wireguard_device *)netif->state;
-                if (dev) {
-                    struct wireguard_peer *wp = &dev->peers[p->wg_peer_index];
-                    if (wp->last_rx) {
-                        uint32_t now_wg = wireguard_sys_now();
-                        uint32_t age = now_wg - wp->last_rx;
-                        last_rx_age_ms = (age > 0x7FFFFFFFu) ? 0 : age;
-                    }
+            if (dev) {
+                struct wireguard_peer *wp = &dev->peers[p->wg_peer_index];
+                if (wp->last_rx) {
+                    uint32_t now_wg = wireguard_sys_now();
+                    uint32_t age = now_wg - wp->last_rx;
+                    last_rx_age_ms = (age > 0x7FFFFFFFu) ? 0 : age;
                 }
             }
 

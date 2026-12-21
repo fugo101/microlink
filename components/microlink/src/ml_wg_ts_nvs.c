@@ -51,7 +51,11 @@ static const char *TAG = "ml_wg_ts";
 /* TAI64 label of 2020-01-01 00:00:00 UTC (2^62 + 10 + unix seconds) */
 #define WG_TS_MIN_SECONDS       (0x400000000000000AULL + 1577836800ULL)
 
-_Static_assert(WIREGUARD_MAX_PEERS <= 32, "s_dirty_mask has one bit per WireGuard peer slot");
+/* One dirty bit per WireGuard peer slot, packed into 32-bit words so every
+ * word can be updated with a lock-free 32-bit atomic on Xtensa and RISC-V */
+#define WG_TS_MASK_WORDS        ((WIREGUARD_MAX_PEERS + 31) / 32)
+
+_Static_assert(WIREGUARD_MAX_PEERS <= 256, "wg_peer_index is a uint8_t");
 _Static_assert(ML_WG_TS_LEN == WIREGUARDIF_TIMESTAMP_LEN, "TAI64N timestamp length mismatch");
 
 typedef struct __attribute__((packed)) {
@@ -67,10 +71,23 @@ static int s_count = 0;
 static bool s_table_dirty = false;      /* RAM table newer than flash */
 static bool s_flushed = false;          /* First write after boot goes out immediately */
 static uint64_t s_last_flush_ms = 0;
-static uint32_t s_dirty_mask = 0;       /* Bit per WG peer slot, set from the rx path */
+static uint32_t s_dirty_mask[WG_TS_MASK_WORDS];  /* Bit per WG peer slot, set from the rx path */
 static SemaphoreHandle_t s_lock = NULL;
 static StaticSemaphore_t s_lock_buf;
 static bool s_shutdown_registered = false;
+
+static bool dirty_mask_any(void) {
+    for (int w = 0; w < WG_TS_MASK_WORDS; w++) {
+        if (__atomic_load_n(&s_dirty_mask[w], __ATOMIC_RELAXED) != 0) return true;
+    }
+    return false;
+}
+
+static void dirty_mask_clear(void) {
+    for (int w = 0; w < WG_TS_MASK_WORDS; w++) {
+        __atomic_store_n(&s_dirty_mask[w], 0, __ATOMIC_RELAXED);
+    }
+}
 
 static int find_entry(const uint8_t *key) {
     for (int i = 0; i < s_count; i++) {
@@ -224,7 +241,7 @@ esp_err_t ml_wg_ts_nvs_init(microlink_t *ml) {
     table_load();
     __atomic_store_n(&s_table_dirty, false, __ATOMIC_RELAXED);
     s_flushed = false;
-    __atomic_store_n(&s_dirty_mask, 0, __ATOMIC_RELAXED);
+    dirty_mask_clear();
     s_initialized = true;
 
     if (!s_shutdown_registered) {
@@ -268,15 +285,15 @@ bool ml_wg_ts_nvs_load(const uint8_t public_key[32], uint8_t ts[ML_WG_TS_LEN]) {
 
 void ml_wg_ts_nvs_mark_dirty(uint8_t wg_peer_index) {
     if (wg_peer_index < WIREGUARD_MAX_PEERS) {
-        __atomic_fetch_or(&s_dirty_mask, 1u << wg_peer_index, __ATOMIC_RELEASE);
+        __atomic_fetch_or(&s_dirty_mask[wg_peer_index / 32], 1u << (wg_peer_index % 32),
+                          __ATOMIC_RELEASE);
     }
 }
 
 void ml_wg_ts_nvs_poll(microlink_t *ml, bool force) {
     if (!s_lock || !ml) return;
     /* Fast path every loop: nothing flagged and nothing waiting for flash */
-    if (__atomic_load_n(&s_dirty_mask, __ATOMIC_RELAXED) == 0 &&
-        !__atomic_load_n(&s_table_dirty, __ATOMIC_RELAXED)) {
+    if (!dirty_mask_any() && !__atomic_load_n(&s_table_dirty, __ATOMIC_RELAXED)) {
         return;
     }
 
@@ -286,10 +303,12 @@ void ml_wg_ts_nvs_poll(microlink_t *ml, bool force) {
         return;
     }
 
-    uint32_t mask = __atomic_exchange_n(&s_dirty_mask, 0, __ATOMIC_ACQUIRE);
-    for (int idx = 0; mask && idx < WIREGUARD_MAX_PEERS; idx++) {
-        if (!(mask & (1u << idx))) continue;
-        mask &= ~(1u << idx);
+    uint32_t mask[WG_TS_MASK_WORDS];
+    for (int w = 0; w < WG_TS_MASK_WORDS; w++) {
+        mask[w] = __atomic_exchange_n(&s_dirty_mask[w], 0, __ATOMIC_ACQUIRE);
+    }
+    for (int idx = 0; idx < WIREGUARD_MAX_PEERS; idx++) {
+        if (!(mask[idx / 32] & (1u << (idx % 32)))) continue;
         if (!ml->wg_netif) break;
 
         /* Map WG slot -> ml peer; slot may have been freed since the callback */
@@ -322,7 +341,7 @@ void ml_wg_ts_nvs_poll(microlink_t *ml, bool force) {
 
 esp_err_t ml_wg_ts_nvs_clear(void) {
     if (s_lock) xSemaphoreTake(s_lock, portMAX_DELAY);
-    __atomic_store_n(&s_dirty_mask, 0, __ATOMIC_RELAXED);
+    dirty_mask_clear();
     memset(s_entries, 0, sizeof(s_entries));
     s_count = 0;
     __atomic_store_n(&s_table_dirty, false, __ATOMIC_RELAXED);

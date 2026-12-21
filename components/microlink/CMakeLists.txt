@@ -97,6 +97,10 @@ if(CONFIG_WIREGUARD_LOG_LEVEL_DEFAULT AND CONFIG_ML_LOG_LEVEL AND NOT CONFIG_ML_
     if(ml_wg_component)
         idf_component_get_property(wg_lib ${ml_wg_component} COMPONENT_LIB)
         target_compile_definitions(${wg_lib} PRIVATE LOG_LOCAL_LEVEL=${CONFIG_ML_LOG_LEVEL})
+    else()
+        message(WARNING "microlink: CONFIG_ML_LOG_LEVEL is not Default, but no wireguard_lwip "
+                        "component was found in BUILD_COMPONENTS, so its log level is left "
+                        "as it is (set CONFIG_WIREGUARD_LOG_LEVEL instead)")
     endif()
 endif()
 

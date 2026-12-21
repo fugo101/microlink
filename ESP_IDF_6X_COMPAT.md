@@ -127,7 +127,7 @@ Via the ESP Component Registry:
 # your_project/main/idf_component.yml
 dependencies:
   fugo101/microlink:
-    version: "^3.0.0"
+    version: "^4.0.0"
 ```
 
 `fugo101/wireguard_lwip` comes along transitively -- never declare it yourself. See the README's

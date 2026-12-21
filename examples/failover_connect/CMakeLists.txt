@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-# The microlink component (WireGuard included)
+# The microlink component (wireguard_lwip is the components/wireguard_lwip submodule)
 set(EXTRA_COMPONENT_DIRS "../../components")
 
 # Optional, git-ignored credentials (copy sdkconfig.credentials.example).

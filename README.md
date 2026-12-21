@@ -67,7 +67,8 @@ control plane over TLS (PR #22).
   (`microlink_resolve()` looks a peer name up in the local peer list.)
 - The DERP home region is set by hand (`CONFIG_ML_DERP_REGION`, default 9 = Dallas); there is
   no latency-based region selection.
-- Peer table size is `CONFIG_ML_MAX_PEERS` (default 16, max 64). On a larger tailnet, extra peers
+- Peer table size is `CONFIG_ML_MAX_PEERS` (default 16, max 64; above 16, also raise
+  `CONFIG_WIREGUARD_MAX_PEERS` to at least the same value). On a larger tailnet, extra peers
   are not tracked; use the priority peer or the allowlist to make sure the ones you need are.
 
 The device shows up as **esp32** in the admin console (`Hostinfo.OS`, set by
@@ -132,12 +133,13 @@ echo "hi" | nc -u -w1 <device-vpn-ip> 9000     # basic_connect replies "ECHO: hi
 ## Using MicroLink in your project
 
 `components/microlink` is an ESP-IDF component; WireGuard is the separate `wireguard_lwip`
-component (the `components/wireguard_lwip` submodule, or a registry dependency). It is
-published on the [ESP Component Registry](https://components.espressif.com/components/camm2325/microlink)
-as `camm2325/microlink`; from your project directory run:
+component (the `components/wireguard_lwip` submodule, or a registry dependency). This fork is
+published on the [ESP Component Registry](https://components.espressif.com/components/fugo101/microlink)
+as `fugo101/microlink` (upstream's `camm2325/microlink` package bundles its own WireGuard copy
+and is not this code; see [This fork](#this-fork)); from your project directory run:
 
 ```bash
-idf.py add-dependency "camm2325/microlink^2.3.0"
+idf.py add-dependency "fugo101/microlink^4.0.0"
 ```
 
 Or use it from a clone (with `--recurse-submodules`): add this repository's `components`
@@ -233,7 +235,7 @@ override the Kconfig defaults at runtime.
 | `ML_DERP_VERIFY_CERT` | y | Verify DERP TLS certificates against the ESP-IDF CA bundle. |
 | `ML_PRIORITY_PEER_IP` | "" | Same as `priority_peer_ip`. |
 | `ML_NVS_MAX_PEERS` | 64 | Peers cached in NVS (92 bytes each). |
-| `ML_WG_TS_PERSIST` | y | Save each peer's greatest WireGuard handshake timestamp to NVS so a captured handshake can't be replayed after a reboot. One blob in the `ml_peers` namespace, 28 bytes per peer, up to 32 peers (~0.9 KB). Timestamps from before 2020 (peer clock not set) are not saved. |
+| `ML_WG_TS_PERSIST` | y | Save each peer's greatest WireGuard handshake timestamp to NVS so a captured handshake can't be replayed after a reboot. One blob in the `ml_peers` namespace, 28 bytes per peer, up to twice `WIREGUARD_MAX_PEERS` peers (~0.9 KB at the default 16 slots, ~3.5 KB at 64). Timestamps from before 2020 (peer clock not set) are not saved. |
 | `ML_WG_TS_FLUSH_INTERVAL_S` | 120 | Minimum seconds between those writes (10–86400). Pending values are also written on `esp_restart()` and `microlink_stop()`; a panic or power loss can lose up to this much. Raise it to cut flash wear on large tailnets. |
 | `ML_H2_BUFFER_SIZE_KB` / `ML_JSON_BUFFER_SIZE_KB` | 512 / 512 | Map-response buffers (PSRAM if present). Lower on boards without PSRAM. |
 | `ML_ZERO_COPY_WG` | n | High-throughput receive path on a raw lwIP PCB (contributed by dj-oyu). |
@@ -566,7 +568,8 @@ upstream and carries a small set of fork-only fixes and APIs on top.
   instead of on its normal reconnect backoff.
 - **DISCO**: PONG replies are rate-limited once a direct path is trusted; a direct path stays
   trusted for 60 s and is kept while data is still flowing; one tick of yield per peer in the probe
-  loop.
+  loop; a direct WireGuard handshake is attempted only while DISCO trusts the path (so a stale
+  endpoint is not probed with handshakes).
 - **Memory and build**: magicsock TX pbufs in SPIRAM; the config UI's temperature-sensor code is
   gated on `CONFIG_SOC_TEMP_SENSOR_SUPPORTED`.
 - **APIs and options**: `microlink_has_stored_credentials()`, `microlink_reap_orphans()`,
@@ -584,7 +587,7 @@ As a component in your own project, via the ESP Component Registry:
 # your_project/main/idf_component.yml
 dependencies:
   fugo101/microlink:
-    version: "^3.0.0"
+    version: "^4.0.0"
 ```
 
 `fugo101/wireguard_lwip` (the WireGuard/lwIP integration this depends on) comes along

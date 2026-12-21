@@ -12,7 +12,7 @@ for the WireGuard data plane.
 ## Install
 
 ```bash
-idf.py add-dependency "fugo101/microlink^3.0.0"
+idf.py add-dependency "fugo101/microlink^4.0.0"
 ```
 
 ## Requirements

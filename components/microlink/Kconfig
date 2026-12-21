@@ -149,7 +149,9 @@ menu "MicroLink V2 Configuration"
             once after a reboot (upstream advisory GHSA-7grw-r329-8g8c).
 
             Stored as one small blob in the "ml_peers" NVS namespace: 28 bytes
-            per peer, up to 32 peers (~0.9KB). Erased by
+            per peer, up to twice CONFIG_WIREGUARD_MAX_PEERS peers (~0.9KB at
+            the default 16 slots, ~3.5KB at 64; the same table is kept in
+            RAM). Erased by
             microlink_clear_handshake_timestamps() and
             microlink_factory_reset().
 

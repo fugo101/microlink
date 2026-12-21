@@ -181,6 +181,25 @@ jobs:
           cd tests/package_consumer
           idf.py set-target esp32s3
           idf.py build
+          # A non-default ML log level makes microlink set wireguard_lwip's
+          # LOG_LOCAL_LEVEL, which must find the registry-named component
+          # (fugo101__wireguard_lwip). Configuring is enough to check that:
+          # the compile database must carry -DLOG_LOCAL_LEVEL=2 (WARN) on
+          # wireguardif.c.
+          printf 'CONFIG_ML_LOG_LEVEL_WARN=y\n' > sdkconfig.loglevel
+          idf.py -B build-loglevel -D SDKCONFIG=sdkconfig.ll -D SDKCONFIG_DEFAULTS=sdkconfig.loglevel set-target esp32s3
+          python3 - build-loglevel/compile_commands.json <<'EOF'
+          import json, sys
+          entries = [e for e in json.load(open(sys.argv[1]))
+                     if e["file"].replace("\\", "/").endswith("/wireguardif.c")]
+          if not entries:
+              sys.exit("wireguardif.c is not in the compile database")
+          for e in entries:
+              cmd = e.get("command") or " ".join(e.get("arguments", []))
+              if "-DLOG_LOCAL_LEVEL=2" not in cmd.split():
+                  sys.exit("no -DLOG_LOCAL_LEVEL=2 on " + e["file"])
+          print("LOG_LOCAL_LEVEL=2 on", ", ".join(e["file"] for e in entries))
+          EOF
 
   static-analysis:
     name: cppcheck
