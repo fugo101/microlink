@@ -1,5 +1,16 @@
 # Changelog
 
+## [4.0.0](https://github.com/fugo101/microlink/compare/v3.2.2...v4.0.0) (2026-12-21)
+
+
+### ⚠ BREAKING CHANGES
+
+* **deps:** microlink_send() always returns ESP_ERR_NOT_SUPPORTED (use microlink_udp_* / microlink_tcp_*); tailnet ACLs are enforced on inbound traffic by default (ML_PACKET_FILTER_ENFORCE, choose ML_PACKET_FILTER_LOG or ML_PACKET_FILTER_OFF for the old accept-all behaviour); DERP TLS certificates are verified by default (ML_DERP_VERIFY_CERT=y, set it to n for a self-hosted DERP server with a private certificate); the config web server requires HTTP Basic auth (user admin, ML_CONFIG_HTTPD_PASSWORD or the generated password printed once), is reachable from the tailnet only unless ML_CONFIG_HTTPD_ALLOW_LAN is set, must be reached by IP address, and the SIM PIN is Kconfig-only; microlink_stop() waits up to ML_STOP_TIMEOUT_MS (default 30 s, was 10 s); requires fugo101/wireguard_lwip ^2.0.0 (wireguard-lwip 2.0.0 removes wireguard_encrypt_packet(), rejects IPv6 and tunnel-internal endpoints, and stops retrying a peer without a session after about 90 s); the free-heap clamp on the HTTP/2 receive buffer is gone, so a board without PSRAM must set CONFIG_ML_H2_BUFFER_SIZE_KB and CONFIG_ML_JSON_BUFFER_SIZE_KB (e.g. 64) instead of relying on the 512 KB default shrinking to fit; ML_PEER_UPDATE_QUEUE_DEPTH defaults to 400 (3.x used 32, worst case about 100 KB of queued updates); CONFIG_ML_MAX_PEERS above 16 now needs CONFIG_WIREGUARD_MAX_PEERS raised to at least the same value (the build stops with an #error otherwise)
+
+### Bug Fixes
+
+* **deps:** bump wireguard_lwip to 2.0.0 ([f2548fd](https://github.com/fugo101/microlink/commit/f2548fd7d009b6626d1f97ad28fe5d30fae6be5d))
+
 ## [3.2.2](https://github.com/fugo101/microlink/compare/v3.2.1...v3.2.2) (2026-11-10)
 
 
